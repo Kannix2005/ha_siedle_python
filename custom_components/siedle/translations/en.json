@@ -122,6 +122,12 @@
       }
     }
   },
+  "issues": {
+    "public_recording_path": {
+      "title": "Doorbell recordings are publicly accessible",
+      "description": "The recording path `{path}` is below `www/`. Home Assistant serves everything in that folder at `/local/` without a login, so anyone who can reach your Home Assistant can download the recordings.\n\nChoose a path outside `www/` (for example `siedle_recordings`) in the integration options under *Recording* and move the existing files there. The media browser plays recordings from any folder."
+    }
+  },
   "services": {
     "open_door": {
       "name": "Open Door",

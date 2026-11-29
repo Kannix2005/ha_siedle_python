@@ -119,7 +119,7 @@ Alle Entitäten gehören zu einem Gerät mit dem Namen `Siedle <erste 8 Zeichen 
 | Anrufstatus | Aktueller Anrufstatus: `Bereit` (idle) / `Klingelt` (klingelt, ein- oder ausgehend) / `Verbunden` (connected) / `Aufnahme` (recording). Nur bei aktiviertem SIP. Attribute: `call_active` sowie Daten der letzten Statusänderung |
 | SIP Status | `Beide verbunden` / `Siedle verbunden` / `Extern verbunden` / `Getrennt`. Attribute: `siedle_sip_registered`, `external_sip_registered` |
 | MQTT Status | `Verbunden` / `Getrennt`. Attribut: `mqtt_connected` |
-| Letzte Aufnahme | Zeitstempel der letzten Aufnahme. Attribute: `filepath`, `filesize`, `media_url` (nur bei Pfaden unter `www/`) |
+| Letzte Aufnahme | Zeitstempel der letzten Aufnahme. Attribute: `filepath`, `filesize`, `media_url` (verlangt eine Anmeldung) |
 | Anruf-Historie | Anzahl gespeicherter Anrufe. Attribute: `total_calls`, `calls_today`, `last_calls` (letzte 10, neueste zuerst: `timestamp`, `from`, `caller_id`, `call_id`, `source`, `answered`, `duration_seconds`, `recording_file`, `dtmf_door_opened`), `active_call` |
 
 ### Buttons
@@ -151,7 +151,7 @@ Alle Entitäten gehören zu einem Gerät mit dem Namen `Siedle <erste 8 Zeichen 
 |--------|----------|--------------|
 | Aktiviert | Aus | Automatische Aufnahme bei Türklingel |
 | Max. Dauer | 30 Sek. | Maximale Aufnahmedauer (5–300 Sek.) |
-| Speicherpfad | `www/siedle_recordings` | Verzeichnis für WAV-Dateien (relativ zum HA-Konfigurationsordner) |
+| Speicherpfad | `siedle_recordings` | Verzeichnis für WAV-Dateien (relativ zum HA-Konfigurationsordner). Keinen Ordner unter `www/` wählen: Home Assistant liefert ihn ohne Anmeldung unter `/local/` aus |
 | Größe der Anruf-Historie | 50 | Anzahl der Anrufe, die der Sensor *Anruf-Historie* behält (10–500) |
 
 > ⚠️ **Hinweis:** Die Aufnahme von Gesprächen an der Tür kann rechtlich problematisch sein. Bitte stelle sicher, dass du die lokalen Datenschutzgesetze einhältst (z.B. DSGVO, Bundesdatenschutzgesetz).

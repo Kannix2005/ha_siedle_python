@@ -76,7 +76,8 @@ CONF_RECORDING_PATH = "recording_path"
 
 # Default recording settings
 DEFAULT_RECORDING_DURATION = 30  # 30 Sekunden
-DEFAULT_RECORDING_PATH = "www/siedle_recordings"
+# Not below www/: everything there is served at /local/ without a login
+DEFAULT_RECORDING_PATH = "siedle_recordings"
 
 # ==================== FCM Configuration ====================
 CONF_FCM_ENABLED = "fcm_enabled"  # FCM-based doorbell detection (recommended!)

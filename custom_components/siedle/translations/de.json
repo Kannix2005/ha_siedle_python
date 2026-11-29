@@ -122,6 +122,12 @@
       }
     }
   },
+  "issues": {
+    "public_recording_path": {
+      "title": "Türklingel-Aufnahmen sind öffentlich abrufbar",
+      "description": "Der Aufzeichnungspfad `{path}` liegt unter `www/`. Home Assistant liefert alles in diesem Ordner ohne Anmeldung unter `/local/` aus. Wer deine Home-Assistant-Adresse erreicht, kann die Aufnahmen herunterladen.\n\nWähle in den Optionen der Integration unter *Aufzeichnung* einen Pfad außerhalb von `www/` (zum Beispiel `siedle_recordings`) und verschiebe die vorhandenen Dateien dorthin. Die Mediathek spielt Aufnahmen aus jedem Ordner ab."
+    }
+  },
   "services": {
     "open_door": {
       "name": "Tür öffnen",

@@ -16,6 +16,7 @@ from homeassistant.components.media_source import (
 from homeassistant.core import HomeAssistant
 
 from .const import DOMAIN, CONF_RECORDING_PATH, DEFAULT_RECORDING_PATH
+from .recordings import recording_url
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -60,14 +61,8 @@ class SiedleMediaSource(MediaSource):
         if not await self.hass.async_add_executor_job(os.path.exists, full_path):
             raise Unresolvable(f"Datei nicht gefunden: {filename}")
         
-        # Convert to URL — files in www/ are served at /local/
-        if recording_path.startswith("www/"):
-            relative = f"{recording_path[4:]}/doorbell/{filename}"
-            url = f"/local/{relative}"
-        else:
-            raise Unresolvable("Aufnahmen müssen im www/ Ordner liegen")
-        
-        return PlayMedia(url=url, mime_type=MIME_TYPE_WAV)
+        # Home Assistant signs this URL for the player; the view asks for a login
+        return PlayMedia(url=recording_url(entry_id, filename), mime_type=MIME_TYPE_WAV)
 
     async def async_browse_media(
         self,

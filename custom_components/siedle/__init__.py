@@ -13,6 +13,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.components.http import HomeAssistantView
 import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers import issue_registry as ir
 
 from .const import (
     DOMAIN,
@@ -84,6 +85,13 @@ from .const import (
 )
 from .siedle_api import Siedle
 from .fcm_handler import SiedleFCMHandler
+from .recordings import (
+    LEGACY_RECORDING_PATH,
+    RECORDING_URL,
+    is_public_path,
+    move_recordings,
+    recording_file,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -107,6 +115,11 @@ async def async_setup(hass: HomeAssistant, config: dict):
         _LOGGER.debug("Siedle QR callback view already registered")
 
     try:
+        hass.http.register_view(SiedleRecordingView())
+    except ValueError:
+        _LOGGER.debug("Siedle recording view already registered")
+
+    try:
         hass.http.register_view(SiedleQRScannerScriptView())
     except ValueError:
         _LOGGER.debug("Siedle QR scanner script view already registered")
@@ -120,8 +133,49 @@ async def async_setup(hass: HomeAssistant, config: dict):
     return True
 
 
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """1.1 -> 1.2: move recordings out of www/, which is served without a login."""
+    if entry.version == 1 and entry.minor_version < 2:
+        options = dict(entry.options)
+        if options.get(CONF_RECORDING_PATH, LEGACY_RECORDING_PATH) == LEGACY_RECORDING_PATH:
+            old_dir = hass.config.path(LEGACY_RECORDING_PATH)
+            try:
+                moved = await hass.async_add_executor_job(
+                    move_recordings, old_dir, hass.config.path(DEFAULT_RECORDING_PATH)
+                )
+            except OSError as err:
+                # The path stays as it is; the repair issue tells the user
+                _LOGGER.warning("Could not move recordings out of %s: %s", old_dir, err)
+                options[CONF_RECORDING_PATH] = LEGACY_RECORDING_PATH
+            else:
+                options[CONF_RECORDING_PATH] = DEFAULT_RECORDING_PATH
+                if moved:
+                    _LOGGER.warning(
+                        "Moved %d recordings from %s to %s: files below www/ can be "
+                        "downloaded without a login. /local/ links to them no longer work",
+                        moved, LEGACY_RECORDING_PATH, DEFAULT_RECORDING_PATH,
+                    )
+                if os.path.isdir(old_dir):
+                    _LOGGER.warning("Some files are still in %s, please move them yourself", old_dir)
+        hass.config_entries.async_update_entry(entry, options=options, minor_version=2)
+    return True
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
     """Set up Siedle from a config entry."""
+    recording_base = entry.options.get(CONF_RECORDING_PATH, DEFAULT_RECORDING_PATH)
+    issue_id = f"public_recording_path_{entry.entry_id}"
+    if is_public_path(recording_base):
+        ir.async_create_issue(
+            hass, DOMAIN, issue_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="public_recording_path",
+            translation_placeholders={"path": recording_base},
+        )
+    else:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+
     setup_info = entry.data.get("setup_info")
     token = entry.data.get("token")
     setup_data = entry.data.get("setup_data")
@@ -528,6 +582,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Clean up all persistent files when the integration is removed."""
     entry_id = entry.entry_id
+    ir.async_delete_issue(hass, DOMAIN, f"public_recording_path_{entry_id}")
     files_to_remove = []
 
     # FCM credentials (old location in config root — clean up legacy file)
@@ -1207,6 +1262,29 @@ def _js_literal(value: str) -> str:
         .replace(">", "\\u003e")
         .replace("&", "\\u0026")
     )
+
+
+class SiedleRecordingView(HomeAssistantView):
+    """Serve doorbell recordings to logged-in users (and to signed media URLs)."""
+
+    url = RECORDING_URL
+    name = "api:siedle:recordings"
+
+    async def get(self, request, entry_id, filename):
+        """Serve one recording of a config entry."""
+        from aiohttp import web
+
+        hass = request.app["hass"]
+        entry = hass.config_entries.async_get_entry(entry_id)
+        if entry is None or entry.domain != DOMAIN:
+            raise web.HTTPNotFound
+        directory = hass.config.path(
+            entry.options.get(CONF_RECORDING_PATH, DEFAULT_RECORDING_PATH), "doorbell"
+        )
+        path = await hass.async_add_executor_job(recording_file, directory, filename)
+        if path is None:
+            raise web.HTTPNotFound
+        return web.FileResponse(path, headers={"Content-Type": "audio/wav"})
 
 
 class SiedleQRScannerScriptView(HomeAssistantView):

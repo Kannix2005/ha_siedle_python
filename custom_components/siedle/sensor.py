@@ -14,6 +14,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.util import dt as dt_util
 
+from .recordings import recording_url
 from .const import (
     DOMAIN,
     CALL_STATE_IDLE,
@@ -350,6 +351,10 @@ class SiedleLastRecordingSensor(SiedleSensorBase):
                 if recording_path.startswith("www/"):
                     relative = self._last_recording_path.split("www/")[-1]
                     attrs["media_url"] = f"/local/{relative}"
+                else:
+                    attrs["media_url"] = recording_url(
+                        self._entry.entry_id, os.path.basename(self._last_recording_path)
+                    )
         
         return attrs
 

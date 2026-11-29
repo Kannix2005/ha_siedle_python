@@ -120,7 +120,7 @@ All entities belong to one device named `Siedle <first 8 characters of the endpo
 | Anrufstatus | Current call status: `Bereit` (idle) / `Klingelt` (ringing, incoming or outgoing) / `Verbunden` (connected) / `Aufnahme` (recording). Only with SIP enabled. Attributes: `call_active` plus data of the last state change |
 | SIP Status | `Beide verbunden` / `Siedle verbunden` / `Extern verbunden` / `Getrennt`. Attributes: `siedle_sip_registered`, `external_sip_registered` |
 | MQTT Status | `Verbunden` / `Getrennt`. Attribute: `mqtt_connected` |
-| Letzte Aufnahme | Timestamp of the last recording. Attributes: `filepath`, `filesize`, `media_url` (only for paths below `www/`) |
+| Letzte Aufnahme | Timestamp of the last recording. Attributes: `filepath`, `filesize`, `media_url` (needs a login) |
 | Anruf-Historie | Number of stored calls. Attributes: `total_calls`, `calls_today`, `last_calls` (last 10, newest first: `timestamp`, `from`, `caller_id`, `call_id`, `source`, `answered`, `duration_seconds`, `recording_file`, `dtmf_door_opened`), `active_call` |
 
 ### Buttons
@@ -152,7 +152,7 @@ Via **Settings → Devices & Services → Siedle → Configure**:
 |--------|---------|-------------|
 | Enabled | Off | Automatic recording on doorbell |
 | Max. Duration | 30 sec. | Maximum recording duration (5–300 sec.) |
-| Storage Path | `www/siedle_recordings` | Directory for WAV files (relative to the HA config folder) |
+| Storage Path | `siedle_recordings` | Directory for WAV files (relative to the HA config folder). Do not use a folder below `www/`: Home Assistant serves it at `/local/` without a login |
 | Call History Size | 50 | Number of calls kept by the *Anruf-Historie* sensor (10–500) |
 
 > ⚠️ **Note:** Recording conversations at the door may be legally problematic. Please ensure you comply with local privacy laws (e.g., GDPR, data protection laws).

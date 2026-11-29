@@ -74,6 +74,7 @@ class SiedleFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Siedle."""
 
     VERSION = 1
+    MINOR_VERSION = 2
 
     def __init__(self):
         """Initialize the config flow."""
@@ -368,7 +369,7 @@ class SiedleOptionsFlowHandler(config_entries.OptionsFlow):
                 }
             ),
             description_placeholders={
-                "path_help": "Relativer Pfad im HA config Ordner (z.B. www/siedle_recordings)",
+                "path_help": "Relativer Pfad im HA config Ordner (z.B. siedle_recordings)",
             },
         )
 

@@ -5,6 +5,18 @@ Alle wichtigen Änderungen an diesem Projekt werden hier dokumentiert.
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [3.2.4] - 2026-11-30
+
+### Sicherheit
+- **Türklingel-Aufnahmen waren ohne Anmeldung abrufbar.** Der Standard-Speicherpfad war `www/siedle_recordings`. Home Assistant liefert alles unter `www/` ohne Anmeldung unter `/local/` aus, und die Dateinamen (`doorbell_JJJJMMTT_HHMMSS.wav`) lassen sich erraten. Wer die Adresse der Home-Assistant-Instanz erreichte, konnte die Aufnahmen herunterladen. Der neue Standard ist `siedle_recordings` außerhalb von `www/`.
+- **Beim Update werden vorhandene Aufnahmen einmalig verschoben**, von `www/siedle_recordings` nach `siedle_recordings`, wenn der Pfad noch auf dem alten Standard steht. Ein selbst gewählter Pfad bleibt unverändert. Liegt er unter `www/`, erscheint unter *Einstellungen → System → Reparaturen* ein Hinweis.
+
+### Geändert
+- **Links auf `/local/siedle_recordings/...` funktionieren nach dem Verschieben nicht mehr.** Wer solche Links in Dashboards oder Automationen nutzt, muss sie anpassen. Das Attribut `media_url` des Sensors „Letzte Aufnahme" zeigt für Pfade außerhalb von `www/` auf `/api/siedle/recordings/...`; diese Adresse verlangt eine Anmeldung.
+
+### Behoben
+- Die Mediathek spielt Aufnahmen jetzt aus jedem Speicherpfad ab. Bisher ging das nur für Pfade unter `www/`.
+
 ## [3.2.3] - 2026-11-22
 
 ### Behoben
