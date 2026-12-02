@@ -5,6 +5,12 @@ Alle wichtigen Änderungen an diesem Projekt werden hier dokumentiert.
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [3.2.5] - 2026-12-02
+
+### Behoben
+- **Die manuelle Eingabe auf der QR-Scanner-Seite war nicht erreichbar, solange die Kamera nicht antwortete** (#38). Der Reiter „Manuell" erschien bei HTTPS erst, nachdem die Kamera gestartet oder der Start fehlgeschlagen war. Wartete der Browser auf die Kameraberechtigung, blieb die Seite bei „Kameraberechtigung wird angefordert…" stehen. Der Reiter ist jetzt von Anfang an da.
+- Lässt sich die Scanner-Bibliothek nicht laden, wechselt die Seite zur manuellen Eingabe, statt ohne Meldung stehen zu bleiben.
+
 ## [3.2.4] - 2026-11-30
 
 ### Sicherheit

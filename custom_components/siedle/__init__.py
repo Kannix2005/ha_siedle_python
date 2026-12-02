@@ -1062,7 +1062,7 @@ QR_SCANNER_HTML = """<!DOCTYPE html>
                 Bitte verwenden Sie die manuelle Eingabe unten oder richten Sie HTTPS ein
                 (z.B. &uuml;ber Nabu Casa oder einen Reverse Proxy).
             </div>
-            <div class="tab-bar" id="tab-bar" style="display: none;">
+            <div class="tab-bar" id="tab-bar" style="display: flex;">
                 <button id="tab-scan" class="active" onclick="switchTab('scan')">
                     &#x1F4F7; Kamera Scan
                 </button>
@@ -1198,6 +1198,11 @@ QR_SCANNER_HTML = """<!DOCTYPE html>
             if (!isSecure) {
                 updateStatus('&#x26A0;&#xFE0F; Kamera nicht verf&uuml;gbar (kein HTTPS). Bitte manuelle Eingabe verwenden.', 'warning');
                 showManualOnly();
+                return;
+            }
+            if (typeof Html5Qrcode === 'undefined') {
+                updateStatus('&#x274C; Der Scanner konnte nicht geladen werden. Bitte manuelle Eingabe verwenden.', 'error');
+                switchTab('manual');
                 return;
             }
             updateStatus('&#x1F4F7; Kameraberechtigung wird angefordert...', 'info', true);
