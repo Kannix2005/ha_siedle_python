@@ -705,6 +705,33 @@ class Siedle:
         _LOGGER.info(f"Light toggled successfully! Response: {response}")
         return response
     
+    def get_camera_id(self):
+        """Return the camera ID of the first door contact that has a camera, or None."""
+        for contact in self.get_contacts(contact_type="DOOR"):
+            camera = contact.get("camera")
+            if camera and camera.get("id"):
+                return camera["id"]
+        return None
+
+    def start_video_stream(self, camera_id):
+        """Ask the cloud for a video stream; the answer has `id` and `videoSourceUrl`."""
+        return self._post("/api/endpoint/v1/endpoint/videostreams", {"cameraId": camera_id})
+
+    def get_video_image(self, url):
+        """Load one JPEG picture from the `videoSourceUrl` of a video stream."""
+        if not url.startswith("https://"):
+            raise ValueError("Video source URL is not HTTPS")
+        response = self._client.get(url, headers={"content-type": "image/jpeg"}, timeout=5)
+        response.raise_for_status()
+        return response.content
+
+    def stop_video_stream(self, stream_id):
+        """End a video stream."""
+        response = self._client.delete(
+            BASE_URL + f"/api/endpoint/v1/endpoint/videostreams/{stream_id}", timeout=10
+        )
+        response.raise_for_status()
+
     def getStatus(self):
         """
         Get current endpoint status and configuration

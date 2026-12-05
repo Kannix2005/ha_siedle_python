@@ -26,7 +26,7 @@ A complete Home Assistant integration for **Siedle IQ door stations (SUS2)** —
 - 🔍 **Diagnostics** — Complete system status for troubleshooting (F10)
 - 🔘 **Multiple Doorbell Buttons** — Distinguish between different door station bell buttons (F12)
 - 📡 **Fritz!Box Click-to-Dial** — Ring DECT phones via FritzBox using TR-064 (F13)
-- 📷 **Camera Entity** — Stub for future door camera integration (F14)
+- 📷 **Camera Entity** — Experimental: pictures from the door camera via the Siedle cloud, not tested with real hardware yet
 - ❌ **Hangup Button** — End active calls directly from Home Assistant
 - 📊 **Status Sensors** — SIP, MQTT, FCM connection status, call status, door contacts
 - 🔒 **Secure Communication** — SIP over TLS, audio via SRTP (AES-CM-128-HMAC-SHA1-80)
@@ -138,7 +138,7 @@ All entities belong to one device named `Siedle <first 8 characters of the endpo
 ### Camera
 | Entity name | Description |
 |-------------|-------------|
-| Türstation Kamera | Placeholder only: no video stream and, at the moment, no image is ever delivered |
+| Türstation Kamera | Experimental. If a door contact has a camera, the entity asks the Siedle cloud for a video stream while somebody looks at it and shows single pictures (no fluid video). Not tested with a real door camera yet; the cloud may only answer during a door call |
 
 ---
 
@@ -461,7 +461,7 @@ logger:
 
 ## Known Limitations
 
-- **No video support:** Siedle SUS2 does not transmit video via SIP — the camera image is only shown in the official app.
+- **Video is experimental:** Siedle SUS2 does not transmit video via SIP. The official app pulls single pictures from the Siedle cloud; the camera entity does the same but has not been tested with a real door camera yet.
 - **Only one active call:** The integration supports only one simultaneous call.
 - **Cloud dependency:** All communication goes through Siedle cloud servers — no local fallback possible.
 

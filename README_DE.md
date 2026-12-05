@@ -26,7 +26,7 @@ Eine vollständige Home Assistant Integration für **Siedle IQ Türstationen (SU
 - 🔍 **Diagnostics** — Vollständiger Systemstatus für Fehlersuche (F10)
 - 🔘 **Mehrere Klingeltaster** — Unterscheidung verschiedener Türstations-Klingelknöpfe (F12)
 - 📡 **Fritz!Box Click-to-Dial** — DECT-Telefone über FRITZ!Box klingeln lassen per TR-064 (F13)
-- 📷 **Kamera-Entity** — Stub für zukünftige Türkamera-Integration (F14)
+- 📷 **Kamera-Entity** — Experimentell: Bilder der Türkamera über die Siedle-Cloud, noch nicht mit echter Hardware getestet
 - ❌ **Auflegen-Button** — Beende aktive Anrufe direkt aus Home Assistant
 - 📊 **Status-Sensoren** — SIP, MQTT, FCM Verbindungsstatus, Anrufstatus, Türkontakte
 - 🔒 **Sichere Kommunikation** — SIP über TLS, Audio über SRTP (AES-CM-128-HMAC-SHA1-80)
@@ -137,7 +137,7 @@ Alle Entitäten gehören zu einem Gerät mit dem Namen `Siedle <erste 8 Zeichen 
 ### Kamera
 | Entitätsname | Beschreibung |
 |--------------|--------------|
-| Türstation Kamera | Nur Platzhalter: kein Videostream und derzeit auch nie ein Bild |
+| Türstation Kamera | Experimentell. Hat ein Türkontakt eine Kamera, fordert die Entität bei der Siedle-Cloud einen Videostream an, solange jemand sie ansieht, und zeigt Einzelbilder (kein flüssiges Video). Noch nicht mit einer echten Türkamera getestet; möglicherweise antwortet die Cloud nur während eines Türrufs |
 
 ---
 
@@ -460,7 +460,7 @@ logger:
 
 ## Bekannte Einschränkungen
 
-- **Keine Video-Unterstützung:** Siedle SUS2 überträgt kein Video über SIP — das Kamerabild wird nur in der offiziellen App angezeigt.
+- **Video ist experimentell:** Siedle SUS2 überträgt kein Video über SIP. Die offizielle App holt Einzelbilder aus der Siedle-Cloud; die Kamera-Entität macht dasselbe, ist aber noch nicht mit einer echten Türkamera getestet.
 - **Nur ein aktiver Anruf:** Die Integration unterstützt nur einen gleichzeitigen Anruf.
 - **Cloud-Abhängigkeit:** Alle Kommunikation läuft über Siedle Cloud-Server — kein lokaler Fallback möglich.
 

@@ -1,11 +1,7 @@
-"""Siedle camera platform stub (F3/F14).
+"""Siedle door camera (experimental).
 
-Provides a camera entity for future Siedle video integration.
-Currently supports:
-  - Placeholder image when idle
-  - Recording file as "snapshot" after a call
-  
-Future: MJPEG/HLS stream proxy if Siedle exposes a video endpoint.
+The pictures come from the video stream endpoint of the Siedle cloud, see
+video.py. Not tested with a real door camera yet.
 """
 import logging
 import os
@@ -17,6 +13,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN, CONF_RECORDING_PATH, DEFAULT_RECORDING_PATH
+from .video import DoorCameraStream
+
+# End the cloud stream when nobody has asked for a picture for this long
+STREAM_IDLE_SECONDS = 30
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -32,14 +32,14 @@ async def async_setup_entry(
     if not data:
         return
 
-    async_add_entities([SiedleDoorCamera(hass, entry)], True)
+    async_add_entities([SiedleDoorCamera(hass, entry, DoorCameraStream(data["api"]))], True)
 
 
 class SiedleDoorCamera(Camera):
     """Siedle door station camera entity.
     
-    Shows the last snapshot or recording thumbnail from doorbell events.
-    Future: live stream proxy.
+    Pulls pictures from the Siedle cloud while somebody looks at the camera
+    and shows the last one otherwise.
     """
 
     _attr_has_entity_name = True
@@ -48,7 +48,7 @@ class SiedleDoorCamera(Camera):
     _attr_brand = "Siedle"
     _attr_model = "SUS2"
 
-    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, stream: DoorCameraStream) -> None:
         """Initialize camera."""
         super().__init__()
         self._hass = hass
@@ -56,7 +56,8 @@ class SiedleDoorCamera(Camera):
         self._attr_unique_id = f"{entry.entry_id}_camera"
         self._last_image: bytes | None = None
         self._last_image_time: datetime | None = None
-        self._is_streaming = False
+        self._stream = stream
+        self._idle_handle = None
 
     @property
     def is_on(self) -> bool:
@@ -65,8 +66,8 @@ class SiedleDoorCamera(Camera):
 
     @property
     def is_streaming(self) -> bool:
-        """Return if the camera is streaming (not yet supported)."""
-        return self._is_streaming
+        """Return if a cloud video stream is open."""
+        return self._stream.active
 
     @property
     def extra_state_attributes(self) -> dict:
@@ -79,8 +80,27 @@ class SiedleDoorCamera(Camera):
     async def async_camera_image(
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:
-        """Return last captured image."""
+        """Return a fresh picture from the door camera, or the last one."""
+        image = await self.hass.async_add_executor_job(self._stream.fetch)
+        if image:
+            self._last_image = image
+            self._last_image_time = datetime.now()
+        if self._stream.active:
+            if self._idle_handle:
+                self._idle_handle.cancel()
+            self._idle_handle = self.hass.loop.call_later(STREAM_IDLE_SECONDS, self._stop_stream)
         return self._last_image
+
+    def _stop_stream(self) -> None:
+        self._idle_handle = None
+        self.hass.async_add_executor_job(self._stream.stop)
+
+    async def async_will_remove_from_hass(self) -> None:
+        """End the cloud stream when the entity goes away."""
+        if self._idle_handle:
+            self._idle_handle.cancel()
+            self._idle_handle = None
+        await self.hass.async_add_executor_job(self._stream.stop)
 
     def set_snapshot(self, image_data: bytes) -> None:
         """Update camera with new snapshot image (called from SIP manager)."""
