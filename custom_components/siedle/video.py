@@ -16,6 +16,14 @@ _LOGGER = logging.getLogger(__name__)
 RETRY_AFTER_FAILURE = 30.0
 
 
+def _describe(err: Exception) -> str:
+    """Name an error without its text: HTTP errors carry the stream URL."""
+    if isinstance(err, ValueError):
+        return str(err)
+    status = getattr(getattr(err, "response", None), "status_code", None)
+    return f"{type(err).__name__} (HTTP {status})" if status else type(err).__name__
+
+
 class DoorCameraStream:
     """Starts a video stream on demand and pulls pictures from it."""
 
@@ -43,13 +51,13 @@ class DoorCameraStream:
                     self._stream = self._api.start_video_stream(camera_id)
                     _LOGGER.info("Door camera stream started: %s", sorted(self._stream))
                 except Exception as err:
-                    _LOGGER.warning("Door camera stream was refused: %s", err)
+                    _LOGGER.warning("Door camera stream was refused: %s", _describe(err))
                     self._retry_at = self._clock() + RETRY_AFTER_FAILURE
                     return None
             try:
                 return self._api.get_video_image(self._stream["videoSourceUrl"])
             except Exception as err:
-                _LOGGER.warning("Door camera picture could not be loaded: %s", err)
+                _LOGGER.warning("Door camera picture could not be loaded: %s", _describe(err))
                 self._retry_at = self._clock() + RETRY_AFTER_FAILURE
                 self.stop()
                 return None
@@ -63,4 +71,4 @@ class DoorCameraStream:
             try:
                 self._api.stop_video_stream(stream["id"])
             except Exception as err:
-                _LOGGER.debug("Door camera stream could not be stopped: %s", err)
+                _LOGGER.debug("Door camera stream could not be stopped: %s", _describe(err))

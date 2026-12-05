@@ -719,8 +719,11 @@ class Siedle:
 
     def get_video_image(self, url):
         """Load one JPEG picture from the `videoSourceUrl` of a video stream."""
-        if not url.startswith("https://"):
-            raise ValueError("Video source URL is not HTTPS")
+        # The request carries the access token, so it only goes to Siedle
+        parsed = urllib.parse.urlsplit(url)
+        host = parsed.hostname or ""
+        if parsed.scheme != "https" or not (host == "siedle.com" or host.endswith(".siedle.com")):
+            raise ValueError(f"Video source is not an HTTPS URL at siedle.com (host: {host or 'none'})")
         response = self._client.get(url, headers={"content-type": "image/jpeg"}, timeout=5)
         response.raise_for_status()
         return response.content

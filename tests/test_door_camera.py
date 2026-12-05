@@ -8,7 +8,7 @@ import test_api_errors  # stubs requests and registers the siedle_ut package
 api = test_api_errors.api
 video = importlib.import_module("siedle_ut.video")
 
-STREAM = {"id": "s1", "cameraId": "cam1", "videoSourceUrl": "https://sus.example/v/s1/data"}
+STREAM = {"id": "s1", "cameraId": "cam1", "videoSourceUrl": "https://sus2.siedle.com/v/s1/data"}
 
 
 class ApiVideoTest(unittest.TestCase):
@@ -40,10 +40,15 @@ class ApiVideoTest(unittest.TestCase):
         self.assertEqual(self.s.get_video_image(STREAM["videoSourceUrl"]), b"\xff\xd8jpeg")
         self.assertEqual(self.s._client.get.call_args.args[0], STREAM["videoSourceUrl"])
 
-    def test_the_token_is_not_sent_over_plain_http(self):
-        with self.assertRaises(ValueError):
-            self.s.get_video_image("http://sus.example/v/s1/data")
+    def test_the_token_only_goes_to_siedle_over_https(self):
+        for url in ("http://sus2.siedle.com/v/s1/data", "https://sus.example/v/s1/data",
+                    "https://siedle.com.evil.example/x", "https://evilsiedle.com/x",
+                    "https://sus2.siedle.com@evil.example/x", "file:///etc/passwd", ""):
+            with self.assertRaises(ValueError, msg=url):
+                self.s.get_video_image(url)
         self.s._client.get.assert_not_called()
+        self.s.get_video_image("https://video.siedle.com/x")
+        self.s._client.get.assert_called_once()
 
     def test_stop_deletes_the_stream(self):
         self.s.stop_video_stream("s1")
@@ -108,6 +113,12 @@ class DoorCameraStreamTest(unittest.TestCase):
         self.now += video.RETRY_AFTER_FAILURE + 1
         self.api.fail = set()
         self.assertEqual(self.stream.fetch(), b"jpeg")
+
+    def test_log_does_not_contain_the_text_of_http_errors(self):
+        err = RuntimeError("404 for url: https://sus2.siedle.com/v/secret")
+        err.response = mock.Mock(status_code=404)
+        self.assertEqual(video._describe(err), "RuntimeError (HTTP 404)")
+        self.assertEqual(video._describe(RuntimeError("secret")), "RuntimeError")
 
     def test_failed_image_closes_the_stream(self):
         self.stream.fetch()
