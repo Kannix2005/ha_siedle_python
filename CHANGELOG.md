@@ -5,6 +5,14 @@ Alle wichtigen Änderungen an diesem Projekt werden hier dokumentiert.
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [3.3.0b1] - 2026-12-05
+
+Vorabversion zum Testen. Mit einer echten Türkamera ist sie noch nicht erprobt.
+
+### Hinzugefügt
+- **Experimentell: Bilder der Türkamera** (#18). Die Entität „Türstation Kamera" fordert bei der Siedle-Cloud einen Videostream an, sobald ein Bild abgerufen wird (Dashboard-Karte, `camera.snapshot`), und holt Einzelbilder, so wie es die Siedle-App macht. Nach 30 Sekunden ohne Abruf wird der Stream beendet. Hat kein Türkontakt eine Kamera, wird die Cloud nicht gefragt.
+- Offen ist, ob die Cloud auch ohne aktiven Türruf ein Bild liefert und wie schnell die Bilder kommen. Rückmeldungen bitte in #18.
+
 ## [3.2.5] - 2026-12-02
 
 ### Behoben
