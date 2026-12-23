@@ -1380,6 +1380,8 @@ class SipCallManager:
         
         # Recording
         self._dtmf_door_opened = False  # during the current call
+        self._door_offer = ""  # SDP of the current call_door call
+        self._door_media_ready = False
         self._recording_task: Optional[asyncio.Task] = None
         self._current_recording_file: Optional[str] = None
         
@@ -1914,15 +1916,23 @@ class SipCallManager:
                 return
             status = msg.status_code or 0
             call = self._siedle_call
-            if not (self._door_call_outgoing and call and msg.call_id == call.call_id):
+            if not (self._door_call_outgoing and call and msg.call_id == call.call_id
+                    and int(cseq[0]) == call.invite_cseq):
                 self._handle_stale_invite_response(msg, int(cseq[0]), self._siedle_conn)
             elif status in (180, 183):
-                _LOGGER.info("Door call: ringing")
+                _LOGGER.info("Door call: %s %s", status, msg.status_text)
+                if msg.body:
+                    self._start_door_media(msg)
             elif status == 200:
                 self._handle_door_call_answered(msg)
-            elif status >= 400:
-                _LOGGER.warning("Door call rejected: %s %s", status, msg.status_text)
+            elif status >= 300:
                 self._siedle_conn.send(self._siedle_conn.create_ack(call, msg))
+                if (status in (401, 407) and not call.auth_attempted
+                        and self._take_challenge(self._siedle_conn, msg)):
+                    _LOGGER.info("Door call: %s, INVITE sent again with credentials", status)
+                    self._send_door_invite(call.to_uri, retry_of=call, proxy_auth=(status == 407))
+                    return
+                _LOGGER.warning("Door call rejected: %s %s", status, msg.status_text)
                 call.state = CallState.IDLE  # finished, nothing left to CANCEL
                 self._end_call()
     
@@ -2047,23 +2057,11 @@ class SipCallManager:
             self._external_conn.send(self._external_conn.create_ack(call, msg))
             
             if status in (401, 407) and not call.auth_attempted:
-                is_proxy = (status == 407)
-                auth_value = (
-                    msg.headers.get("Proxy-Authenticate" if is_proxy else "WWW-Authenticate")
-                    or msg.headers.get("WWW-Authenticate")
-                    or msg.headers.get("Proxy-Authenticate", "")
-                )
-                realm_match = re.search(r'realm="([^"]+)"', auth_value)
-                nonce_match = re.search(r'nonce="([^"]+)"', auth_value)
-                if realm_match and nonce_match:
-                    _LOGGER.info(f"External: {status} {'Proxy Auth Required' if is_proxy else 'Unauthorized'} — retrying with credentials")
-                    self._external_conn._realm = realm_match.group(1)
-                    self._external_conn._nonce = nonce_match.group(1)
+                if self._take_challenge(self._external_conn, msg):
                     target = call.to_uri[len("sip:"):].split("@")[0]
-                    self._send_external_invite(target, retry_of=call, proxy_auth=is_proxy)
-                    _LOGGER.info(f"Resent INVITE with {'Proxy-Authorization' if is_proxy else 'Authorization'}")
+                    self._send_external_invite(target, retry_of=call, proxy_auth=(status == 407))
+                    _LOGGER.info("External: %s, INVITE sent again with credentials", status)
                     return
-                _LOGGER.error(f"Cannot handle {status}: missing realm/nonce in: {auth_value}")
             
             _LOGGER.warning(f"External: Call rejected: {status} {msg.status_text}")
             # The INVITE transaction is finished — nothing left to CANCEL
@@ -2080,6 +2078,43 @@ class SipCallManager:
                 _LOGGER.info("Forwarding failed, no fallback — cleaning up")
                 self._end_call()
     
+    @staticmethod
+    def _take_challenge(conn: SipConnection, msg: SipMessage) -> bool:
+        """Store realm and nonce of a 401/407 on the connection."""
+        challenge = (
+            msg.headers.get("Proxy-Authenticate" if msg.status_code == 407 else "WWW-Authenticate")
+            or msg.headers.get("WWW-Authenticate")
+            or msg.headers.get("Proxy-Authenticate", "")
+        )
+        realm = re.search(r'realm="([^"]+)"', challenge)
+        nonce = re.search(r'nonce="([^"]+)"', challenge)
+        if not realm or not nonce:
+            _LOGGER.error("%s: Cannot handle %s without realm/nonce", conn.name, msg.status_code)
+            return False
+        conn._realm, conn._nonce = realm.group(1), nonce.group(1)
+        return True
+
+    @staticmethod
+    def _retry_args(conn: SipConnection, retry_of: Optional[SipCall], to_uri: str,
+                    proxy_auth: bool) -> dict:
+        """create_invite() arguments that repeat retry_of with credentials."""
+        if not retry_of:
+            return {}
+        return {
+            "call_id": retry_of.call_id,
+            "from_tag": retry_of.from_tag,
+            "cseq": retry_of.invite_cseq + 1,
+            "auth_header": (
+                f'{"Proxy-Authorization" if proxy_auth else "Authorization"}: '
+                f'Digest username="{conn.config.username}", '
+                f'realm="{conn._realm}", '
+                f'nonce="{conn._nonce}", '
+                f'uri="{to_uri}", '
+                f'response="{conn._compute_digest("INVITE", to_uri)}", '
+                f'algorithm=MD5'
+            ),
+        }
+
     def _handle_stale_invite_response(self, msg: SipMessage, cseq_num: Optional[int],
                                       conn: Optional[SipConnection] = None):
         """Finish an INVITE transaction that no longer belongs to the active call.
@@ -2302,68 +2337,85 @@ class SipCallManager:
             raise RuntimeError("No door call number known")
 
         local_port_a, local_port_b = self.rtp_bridge.setup(None, None)
-        sdp_ip = self._siedle_conn._get_local_ip()
+        self._cached_local_rtp_port_b = local_port_b
+
+        # Offer audio like in the answer to a doorbell call: SRTP, and the
+        # address under which the server can reach the RTP socket.
+        from .srtp_handler import SRTPCrypto
+        stun_ip, stun_port = self.rtp_bridge.stun_discover_external_port()
+        sdp_ip = stun_ip or self._siedle_conn.get_sdp_ip()
+        crypto_line, encrypt = SRTPCrypto.generate_sdp_crypto_line("1")
+        self.rtp_bridge.set_srtp_encrypt(encrypt)
         session_id = str(int(time.time()))
-        sdp = (
+        self._door_offer = (
             f"v=0\r\n"
             f"o=- {session_id} {session_id} IN IP4 {sdp_ip}\r\n"
             f"s=Siedle Door Call\r\n"
             f"c=IN IP4 {sdp_ip}\r\n"
             f"t=0 0\r\n"
-            f"m=audio {local_port_a} RTP/AVP 8 0 101\r\n"
+            f"m=audio {stun_port or local_port_a} RTP/SAVP 8 101\r\n"
             f"a=rtpmap:8 PCMA/8000\r\n"
-            f"a=rtpmap:0 PCMU/8000\r\n"
             f"a=rtpmap:101 telephone-event/8000\r\n"
             f"a=fmtp:101 0-16\r\n"
             f"a=ptime:20\r\n"
+            f"a=crypto:{crypto_line}\r\n"
             f"a=sendrecv\r\n"
         )
-
-        to_uri = f"sip:{target_number}@{self._siedle_conn.config.host}"
-        invite_msg, call = self._siedle_conn.create_invite(
-            to_uri, local_port_a, sdp_override=sdp
-        )
-        self._siedle_call = call
+        self._door_media_ready = False
         self._door_call_outgoing = True
-        self._cached_local_rtp_port_b = local_port_b
-        self._siedle_conn.send(invite_msg)
+        self._send_door_invite(f"sip:{target_number}@{self._siedle_conn.config.host}")
 
         self._set_state(CallState.RINGING_OUT, {"target": target_number, "door_call": True})
-        _LOGGER.info("Door call INVITE sent to %s (RTP %s:%s)", to_uri, sdp_ip, local_port_a)
         return True
+
+    def _send_door_invite(self, to_uri: str, retry_of: Optional[SipCall] = None,
+                          proxy_auth: bool = False) -> None:
+        """Send the INVITE of a door call; with retry_of it answers a 401/407."""
+        invite_msg, call = self._siedle_conn.create_invite(
+            to_uri, self.rtp_bridge.local_port_a, sdp_override=self._door_offer,
+            **self._retry_args(self._siedle_conn, retry_of, to_uri, proxy_auth),
+        )
+        self._siedle_call = call
+        self._siedle_conn.send(invite_msg)
+        _LOGGER.info("Door call INVITE sent to %s", to_uri)
 
     def _handle_door_call_answered(self, msg: SipMessage) -> None:
         """The door station accepted our outgoing call."""
         call = self._siedle_call
         if not call:
             return
-        if call.state == CallState.CONNECTED:
-            # Repeated until our ACK arrives; the phone is ringing already
-            self._siedle_conn.send(self._siedle_conn.create_ack(call, msg))
-            return
-        _LOGGER.info("Door call: 200 OK — door station answered")
-
-        call.to_tag = self._extract_tag(msg.to_header)
-        call.state = CallState.CONNECTED
-        call.remote_rtp_port = msg.get_sdp_media_port() or 0
-        call.remote_rtp_host = msg.get_sdp_connection_ip()
-
         try:
-            ack = self._siedle_conn.create_ack(call, msg)
-            self._siedle_conn.send(ack)
+            self._siedle_conn.send(self._siedle_conn.create_ack(call, msg))
         except Exception as e:
             _LOGGER.error("Door call: failed to ACK 200 OK: %s", e)
             return
-
-        if call.remote_rtp_host and call.remote_rtp_port:
-            self.rtp_bridge.set_remote_a((call.remote_rtp_host, call.remote_rtp_port))
-            if not self.rtp_bridge._running:
-                self.rtp_bridge.start()
-            _LOGGER.info(
-                "Door call connected, RTP %s:%s", call.remote_rtp_host, call.remote_rtp_port
-            )
-
+        if call.state == CallState.CONNECTED:
+            return  # repeated until our ACK arrives
+        _LOGGER.info("Door call: 200 OK — door station answered")
+        call.to_tag = self._extract_tag(msg.to_header)
+        call.state = CallState.CONNECTED
         self._set_state(CallState.CONNECTED, {"door_call": True})
+        self._start_door_media(msg)
+
+    def _start_door_media(self, msg: SipMessage) -> None:
+        """Start the audio described by a 183 (early media) or 200, then ring the phone."""
+        call = self._siedle_call
+        host, port = msg.get_sdp_connection_ip(), msg.get_sdp_media_port()
+        if self._door_media_ready or not host or not port:
+            return
+        self._door_media_ready = True
+        call.remote_rtp_host, call.remote_rtp_port = host, port
+        self.rtp_bridge.set_remote_a((host, port))
+
+        from .srtp_handler import SRTPCrypto
+        answer = SRTPCrypto.select_offer_crypto(msg.body)
+        if answer:
+            self.rtp_bridge.set_srtp_decrypt(SRTPCrypto.from_base64(answer[1]))
+        elif "RTP/SAVP" not in msg.body:
+            self.rtp_bridge.set_srtp_encrypt(None)
+        if not self.rtp_bridge._running:
+            self.rtp_bridge.start()
+        _LOGGER.info("Door call audio: %s:%s (%s)", host, port, "SRTP" if answer else "RTP")
 
         # Ring the configured phone so someone can actually talk to the door.
         if (self.forward_to_number and self._external_conn
@@ -2409,23 +2461,7 @@ class SipCallManager:
         )
         
         to_uri = f"sip:{target_number}@{self.external_config.host}"
-        retry_args = {}
-        if retry_of:
-            conn = self._external_conn
-            retry_args = {
-                "call_id": retry_of.call_id,
-                "from_tag": retry_of.from_tag,
-                "cseq": retry_of.invite_cseq + 1,
-                "auth_header": (
-                    f'{"Proxy-Authorization" if proxy_auth else "Authorization"}: '
-                    f'Digest username="{conn.config.username}", '
-                    f'realm="{conn._realm}", '
-                    f'nonce="{conn._nonce}", '
-                    f'uri="{to_uri}", '
-                    f'response="{conn._compute_digest("INVITE", to_uri)}", '
-                    f'algorithm=MD5'
-                ),
-            }
+        retry_args = self._retry_args(self._external_conn, retry_of, to_uri, proxy_auth)
         invite_msg, call = self._external_conn.create_invite(
             to_uri, local_rtp_port_b, sdp_override=ext_sdp, **retry_args
         )

@@ -254,6 +254,77 @@ class DoorCallTest(unittest.TestCase):
         self.assertTrue(self.siedle[-1].startswith("BYE "))
 
 
+class DoorCallLoginTest(unittest.TestCase):
+    """#29: the server asks for credentials, audio is offered like for a doorbell call."""
+
+    KEY = "inline:" + "A" * 40
+    SAVP = ("v=0\r\nc=IN IP4 4.184.239.221\r\nm=audio 16032 RTP/SAVP 8 101\r\n"
+            f"a=crypto:1 AES_CM_128_HMAC_SHA1_80 {KEY}\r\n")
+    PROXY = ('Proxy-Authenticate: Digest realm="siedle", nonce="N1"',)
+
+    def setUp(self):
+        self.mgr, self.siedle, self.phone = with_phone("11")
+        self.mgr.rtp_bridge.stun_discover_external_port.return_value = ("84.1.2.3", 41000)
+        self.mgr.call_door("1887")
+
+    def feed(self, request, code, **kwargs):
+        self.mgr._handle_siedle_message(response(request, code, "X", **kwargs))
+
+    def methods(self, messages):
+        return [m.split()[0] for m in messages]
+
+    def test_407_is_answered_once_with_credentials(self):
+        first = self.siedle[0]
+        self.feed(first, 407, extra=self.PROXY)
+        self.assertEqual(self.methods(self.siedle), ["INVITE", "ACK", "INVITE"])
+        second = self.siedle[2]
+        self.assertIn('nonce="N1"', hdr(second, "Proxy-Authorization"))
+        self.assertEqual(hdr(second, "Call-ID"), hdr(first, "Call-ID"))
+        self.assertEqual((hdr(first, "CSeq"), hdr(second, "CSeq")), ("1 INVITE", "2 INVITE"))
+        self.assertEqual(self.mgr.state, sm.CallState.RINGING_OUT)
+        # A repeated 407 to the first INVITE is only acknowledged
+        self.feed(first, 407, extra=self.PROXY)
+        self.assertEqual(self.methods(self.siedle)[3:], ["ACK"])
+        # Rejected credentials end the call instead of looping
+        self.feed(second, 407, extra=self.PROXY)
+        self.assertEqual(self.methods(self.siedle)[4:], ["ACK"])
+        self.assertEqual(self.mgr.state, sm.CallState.IDLE)
+
+    def test_hangup_after_the_login_cancels_the_second_invite(self):
+        self.feed(self.siedle[0], 407, extra=self.PROXY)
+        self.mgr.hangup()
+        self.assertTrue(self.siedle[-1].startswith("CANCEL "))
+        self.assertEqual(hdr(self.siedle[-1], "Via").split("branch=")[1],
+                         hdr(self.siedle[2], "Via").split("branch=")[1])
+
+    def test_offer_is_encrypted_and_names_the_public_address(self):
+        offer = self.siedle[0]
+        self.assertIn("c=IN IP4 84.1.2.3", offer)
+        self.assertIn("m=audio 41000 RTP/SAVP 8 101", offer)
+        self.assertRegex(offer, r"a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:\S+")
+        self.mgr.rtp_bridge.set_srtp_encrypt.assert_called_once()
+        self.feed(offer, 407, extra=self.PROXY)
+        self.assertEqual(self.siedle[2].split("\r\n\r\n")[1], offer.split("\r\n\r\n")[1])
+        self.mgr.rtp_bridge.setup.assert_called_once()
+
+    def test_answer_starts_encrypted_audio(self):
+        self.feed(self.siedle[0], 200, body=self.SAVP)
+        self.mgr.rtp_bridge.set_remote_a.assert_called_with(("4.184.239.221", 16032))
+        self.mgr.rtp_bridge.set_srtp_decrypt.assert_called_once()
+        self.assertEqual(self.methods(self.phone), ["INVITE"])
+
+    def test_unencrypted_answer_turns_encryption_off(self):
+        self.feed(self.siedle[0], 200, body=SDP)
+        self.mgr.rtp_bridge.set_srtp_encrypt.assert_called_with(None)
+
+    def test_early_media_rings_the_phone_once(self):
+        self.feed(self.siedle[0], 183, body=self.SAVP)
+        self.assertEqual(self.methods(self.phone), ["INVITE"])
+        self.feed(self.siedle[0], 200, body=self.SAVP)
+        self.assertEqual(self.methods(self.phone), ["INVITE"])
+        self.assertEqual(self.methods(self.siedle), ["INVITE", "ACK"])
+
+
 class RegisterTest(unittest.TestCase):
     def test_provisional_response_is_skipped(self):
         conn = sm.SipConnection(sm.SipConfig(host="192.168.178.1", port=5060, username="t", password="p"))

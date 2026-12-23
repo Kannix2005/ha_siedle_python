@@ -5,6 +5,16 @@ Alle wichtigen Änderungen an diesem Projekt werden hier dokumentiert.
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [3.3.0b4] - 2026-12-23
+
+Vorabversion zum Testen. Türkamera und Türruf sind an einer echten Anlage noch nicht erprobt.
+
+### Behoben
+- **`siedle.call_door` beantwortet die Anmeldeaufforderung des Siedle-Servers (401/407)** (#29, Dank an @stebl27 für Analyse und Patches). Bisher endete der Türruf an dieser Stelle.
+
+### Geändert
+- Der Türruf bietet verschlüsseltes Audio und die von außen erreichbare Adresse an, wie bei der Annahme eines Klingelns. Schickt die Türstation schon vor dem Abheben Ton, wird er genutzt.
+
 ## [3.3.0b3] - 2026-12-23
 
 Vorabversion zum Testen. Mit einer echten Türkamera ist sie noch nicht erprobt.
