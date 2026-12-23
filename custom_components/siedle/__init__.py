@@ -60,10 +60,6 @@ from .const import (
     DEFAULT_FORWARD_SCHEDULE_START,
     DEFAULT_FORWARD_SCHEDULE_END,
     DEFAULT_FORWARD_SCHEDULE_DAYS,
-    # F7: Announcement
-    CONF_ANNOUNCEMENT_ENABLED,
-    CONF_ANNOUNCEMENT_FILE,
-    DEFAULT_ANNOUNCEMENT_FILE,
     # F8: DTMF
     CONF_DTMF_ENABLED,
     CONF_DTMF_DOOR_CODE,
@@ -357,9 +353,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                     forward_schedule_start=entry.options.get(CONF_FORWARD_SCHEDULE_START, DEFAULT_FORWARD_SCHEDULE_START),
                     forward_schedule_end=entry.options.get(CONF_FORWARD_SCHEDULE_END, DEFAULT_FORWARD_SCHEDULE_END),
                     forward_schedule_days=entry.options.get(CONF_FORWARD_SCHEDULE_DAYS, DEFAULT_FORWARD_SCHEDULE_DAYS),
-                    # F7: Announcement
-                    announcement_enabled=entry.options.get(CONF_ANNOUNCEMENT_ENABLED, False),
-                    announcement_file=entry.options.get(CONF_ANNOUNCEMENT_FILE, DEFAULT_ANNOUNCEMENT_FILE),
                     # F8: DTMF
                     dtmf_enabled=entry.options.get(CONF_DTMF_ENABLED, False),
                     dtmf_door_code=entry.options.get(CONF_DTMF_DOOR_CODE, DEFAULT_DTMF_DOOR_CODE),
@@ -798,7 +791,8 @@ async def async_setup_services(hass: HomeAssistant, siedle: Siedle):
     async def handle_open_door(call):
         """Handle open door service call."""
         contact_id = call.data.get(ATTR_CONTACT_ID)
-        api = _resolve_api(hass, contact_id)
+        # May load the contacts over the network
+        api = await hass.async_add_executor_job(_resolve_api, hass, contact_id)
         try:
             await hass.async_add_executor_job(api.openDoor, contact_id)
         except Exception as err:
@@ -807,7 +801,8 @@ async def async_setup_services(hass: HomeAssistant, siedle: Siedle):
     async def handle_toggle_light(call):
         """Handle toggle light service call."""
         contact_id = call.data.get(ATTR_CONTACT_ID)
-        api = _resolve_api(hass, contact_id)
+        # May load the contacts over the network
+        api = await hass.async_add_executor_job(_resolve_api, hass, contact_id)
         try:
             await hass.async_add_executor_job(api.turnOnLight, contact_id)
         except Exception as err:
@@ -825,7 +820,8 @@ async def async_setup_services(hass: HomeAssistant, siedle: Siedle):
     async def handle_call_door(call):
         """Call the door station without a preceding doorbell press."""
         contact_id = call.data.get(ATTR_CONTACT_ID)
-        api = _resolve_api(hass, contact_id)
+        # May load the contacts over the network
+        api = await hass.async_add_executor_job(_resolve_api, hass, contact_id)
 
         if not await hass.async_add_executor_job(api.door_direct_call_allowed):
             raise HomeAssistantError(

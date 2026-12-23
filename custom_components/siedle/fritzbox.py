@@ -6,6 +6,9 @@ notification device.
 
 Docs: https://avm.de/fileadmin/user_upload/Global/Service/Schnittstellen/x_voip-avm.pdf
 """
+import hashlib
+import re
+import secrets
 import logging
 import hashlib
 import asyncio
@@ -23,6 +26,39 @@ TR064_SERVICE_TYPE = "urn:dslforum-org:service:X_VoIP:1"
 ACTION_DIAL_NUMBER = "X_AVM-DE_DialNumber"
 ACTION_DIAL_HANGUP = "X_AVM-DE_DialHangup"
 ACTION_GET_PHONE_PORT = "X_AVM-DE_GetPhonePort"
+
+
+def digest_authorization(
+    challenge: str, method: str, uri: str, username: str, password: str, cnonce: str | None = None
+) -> str | None:
+    """Answer a WWW-Authenticate challenge (RFC 2617, MD5).
+
+    The FRITZ!Box accepts nothing but Digest for TR-064.
+    """
+    if not challenge.lower().startswith("digest "):
+        return None
+    fields = {
+        name.lower(): quoted or plain
+        for name, quoted, plain in re.findall(r'(\w+)=(?:"([^"]*)"|([^\s,]+))', challenge)
+    }
+
+    def md5(text: str) -> str:
+        return hashlib.md5(text.encode()).hexdigest()
+
+    realm, nonce = fields.get("realm", ""), fields.get("nonce", "")
+    ha1 = md5(f"{username}:{realm}:{password}")
+    ha2 = md5(f"{method}:{uri}")
+    header = f'Digest username="{username}", realm="{realm}", nonce="{nonce}", uri="{uri}"'
+    if "auth" in [q.strip() for q in fields.get("qop", "").split(",")]:
+        cnonce = cnonce or secrets.token_hex(8)
+        response = md5(f"{ha1}:{nonce}:00000001:{cnonce}:auth:{ha2}")
+        header += f', qop=auth, nc=00000001, cnonce="{cnonce}"'
+    else:
+        response = md5(f"{ha1}:{nonce}:{ha2}")
+    header += f', response="{response}", algorithm=MD5'
+    if "opaque" in fields:
+        header += f', opaque="{fields["opaque"]}"'
+    return header
 
 
 class FritzBoxDialer:
@@ -53,8 +89,7 @@ class FritzBoxDialer:
     async def _get_session(self) -> aiohttp.ClientSession:
         """Get or create HTTP session."""
         if self._session is None or self._session.closed:
-            auth = aiohttp.BasicAuth(self._username, self._password)
-            self._session = aiohttp.ClientSession(auth=auth)
+            self._session = aiohttp.ClientSession()
         return self._session
 
     def _build_soap_body(self, action: str, arguments: dict | None = None) -> str:
@@ -89,17 +124,24 @@ class FritzBoxDialer:
         body = self._build_soap_body(action, arguments)
 
         try:
-            async with session.post(url, headers=headers, data=body, timeout=aiohttp.ClientTimeout(total=10)) as resp:
-                response_text = await resp.text()
-                if resp.status == 200:
-                    _LOGGER.debug("TR-064 %s OK: %s", action, response_text[:200])
-                    return response_text
-                elif resp.status == 401:
-                    _LOGGER.error("TR-064 authentication failed — check Fritz!Box credentials")
-                    return None
-                else:
-                    _LOGGER.error("TR-064 %s failed: HTTP %s — %s", action, resp.status, response_text[:200])
-                    return None
+            for attempt in range(2):
+                async with session.post(url, headers=headers, data=body, timeout=aiohttp.ClientTimeout(total=10)) as resp:
+                    response_text = await resp.text()
+                    if resp.status == 200:
+                        _LOGGER.debug("TR-064 %s OK: %s", action, response_text[:200])
+                        return response_text
+                    if resp.status != 401:
+                        _LOGGER.error("TR-064 %s failed: HTTP %s — %s", action, resp.status, response_text[:200])
+                        return None
+                    authorization = digest_authorization(
+                        resp.headers.get("WWW-Authenticate", ""), "POST", TR064_CONTROL_URL,
+                        self._username, self._password,
+                    )
+                if attempt or not authorization:
+                    break
+                headers["Authorization"] = authorization
+            _LOGGER.error("TR-064 authentication failed — check Fritz!Box credentials")
+            return None
         except aiohttp.ClientError as e:
             _LOGGER.error("TR-064 connection error to %s: %s", self._host, e)
             return None

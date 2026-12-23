@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -125,12 +126,14 @@ class SecretsTest(unittest.TestCase):
         mgr = manager(dtmf_enabled=True, dtmf_door_code="7391", dtmf_light_code="*")
         mgr.rtp_bridge = rh.RtpBridge()
         mgr.siedle_api = mock.Mock()
+        mgr.siedle_api.get_contacts.return_value = [{"id": "d1", "type": "DOOR"}]
+        opened = threading.Event()
+        mgr.siedle_api.openDoor.side_effect = lambda contact: opened.set()
         with self.assertLogs("siedle_ut", logging.DEBUG) as logs:
             mgr._setup_dtmf_detection()
             for digit in "7391":
                 mgr.rtp_bridge.inject_dtmf_digit(digit)
-            mgr.rtp_bridge._dtmf_detector._timer.cancel()
-            mgr.rtp_bridge._dtmf_detector._on_timeout()
+            self.assertTrue(opened.wait(2))
         mgr.siedle_api.openDoor.assert_called_once()
         self.assertNotRegex("\n".join(logs.output), r"7391|'[7391*]'")
 
@@ -164,7 +167,7 @@ class SecretsTest(unittest.TestCase):
 
     def test_request_data_stays_out_of_the_error_log(self):
         client = api.Siedle.__new__(api.Siedle)
-        client._client = mock.Mock()
+        client._client, client._token = mock.Mock(), None
         client._client.post.side_effect = RequestException("no route")
         with self.assertLogs("siedle_ut", logging.DEBUG) as logs:
             with self.assertRaises(RequestException):

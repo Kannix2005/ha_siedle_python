@@ -20,11 +20,9 @@ A complete Home Assistant integration for **Siedle IQ door stations (SUS2)** —
 - 📞 **Multiple Forwarding Targets** — Comma-separated numbers, tried sequentially (F2)
 - 📊 **Call History** — Sensor with last X calls including timestamp, caller, duration (F4)
 - 🕐 **Time-based Forwarding** — Forwarding only during specific hours/weekdays (F6)
-- 🔈 **Please-Wait Announcement** — Play WAV file or tone during connection setup (F7)
 - 🔢 **DTMF Door Opener** — Open door via phone keypress (e.g., #) during call (F8)
 - 🎵 **Media Source** — Play recordings directly in HA Media Browser (F9)
 - 🔍 **Diagnostics** — Complete system status for troubleshooting (F10)
-- 🔘 **Multiple Doorbell Buttons** — Distinguish between different door station bell buttons (F12)
 - 📡 **Fritz!Box Click-to-Dial** — Ring DECT phones via FritzBox using TR-064 (F13)
 - 📷 **Camera Entity** — Stub for future door camera integration (F14)
 - ❌ **Hangup Button** — End active calls directly from Home Assistant
@@ -36,7 +34,7 @@ A complete Home Assistant integration for **Siedle IQ door stations (SUS2)** —
 ## Prerequisites
 
 - A **Siedle IQ System (SUS2)** with Siedle app set up
-- Home Assistant (recommended: current version)
+- Home Assistant 2025.3 or newer
 - **Network requirements for audio recording:**
   - Your Home Assistant must be reachable from the internet (port forwarding for RTP port, typically ~45000-65000)
   - Or: Your router must support 1:1 NAT / Full-Cone NAT (OPNSense, pfSense)
@@ -83,13 +81,7 @@ Or manually in HACS:
 4. Scan the QR code from the Siedle app (with the second device or webcam)
 5. The data will be automatically transmitted to HA
 
-### Step 3: Activate Endpoint
-
-1. After the QR data is transferred, HA will prompt you: **"Now press the doorbell"**
-2. Press the physical doorbell at the door station
-3. The integration detects the push and activates the endpoint on the Siedle server
-
-### Step 4: Configure Options
+### Step 3: Configure Options
 
 After successful setup, you can configure the following in the integration options:
 - **Recording**: Records door conversations as WAV, call history size
@@ -98,7 +90,7 @@ After successful setup, you can configure the following in the integration optio
 - **Call Forwarding**: Forward doorbell to external SIP phone with bidirectional audio (targets, timeout, auto-answer)
 - **Forwarding Schedule**: Forward only at certain times/weekdays
 - **DTMF Door Opener**: Open the door / switch the light by keypress during a call
-- **Wait Announcement** and **FRITZ!Box Integration**
+- **FRITZ!Box Integration**
 
 ---
 
@@ -157,7 +149,7 @@ Via **Settings → Devices & Services → Siedle → Configure**:
 
 > ⚠️ **Note:** Recording conversations at the door may be legally problematic. Please ensure you comply with local privacy laws (e.g., GDPR, data protection laws).
 
-When recording is enabled, the call is automatically answered (Auto-Answer), audio data is received via SRTP, decrypted, and saved as a WAV file. After the recording duration expires, the call is automatically ended (Auto-Hangup).
+When recording is enabled, the call is automatically answered (Auto-Answer), audio data is received via SRTP, decrypted, and saved as a WAV file. After the recording duration expires, the call is automatically ended (Auto-Hangup). If a phone has picked up the forwarded call, only the recording ends and the conversation goes on.
 
 ### General / FCM Push Notifications
 
@@ -191,7 +183,7 @@ Forwarding is turned on and off with the **Weiterleitung** switch (see entities)
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| Target Number | — | e.g., `**9` (FritzBox broadcast); several targets comma-separated (e.g. `**620,**621`), tried one after another |
+| Target Number | — | e.g., `**9` (FritzBox broadcast); several targets comma-separated (e.g. `**620,**621`), tried one after another (on timeout, busy or rejection) |
 | Allowed Caller Number | — | Filter for calls **from** the external SIP server **to** the door: an incoming call is only accepted if this number is contained in its From header, otherwise it is rejected with `403`. Empty = accept every caller. Nothing is sent as a caller ID. |
 | Timeout | 30 sec. | Ring time per target before the next one is tried (5–120 sec.) |
 | Auto-Answer | Off | Automatically answer door station |
@@ -214,16 +206,7 @@ Forwarding is turned on and off with the **Weiterleitung** switch (see entities)
 | Door Code | `#` | Code that opens the door (single key or sequence, e.g. `1234#`) |
 | Light Code | `*` | Code that switches the door light (e.g. `*` or `56*`) |
 
-Key presses are recognized both as RFC 4733 telephone events in the RTP stream and as SIP INFO (`application/dtmf-relay`, `application/dtmf`), which the FRITZ!Box uses. A key reported on both paths counts once. Multi-key codes are evaluated after a 3-second pause in typing; the entered sequence must end with the code. Every executed action fires the `siedle_dtmf_action` event.
-
-### Wait Announcement
-
-| Option | Default | Description |
-|--------|---------|-------------|
-| Enabled | Off | Play a "please wait" announcement |
-| WAV File | empty | Path to a WAV file (8 kHz, 16-bit, mono); empty = built-in beep |
-
-> ℹ️ The option is saved, but the current code does not play the announcement yet (nothing calls the playback function).
+Key presses are recognized both as RFC 4733 telephone events in the RTP stream and as SIP INFO (`application/dtmf-relay`, `application/dtmf`), which the FRITZ!Box uses. A key reported on both paths counts once. The key press opens the door station the call came from; with several door stations and no match nothing is opened. Multi-key codes act with their last key; only a code that is part of the other one waits for a 3-second pause. Every executed action fires the `siedle_dtmf_action` event.
 
 ### FRITZ!Box Integration
 
@@ -375,7 +358,7 @@ The SIP connection is the heart of the call and recording functionality:
 3. **Answer:** The integration responds with `100 Trying`, then `200 OK` with SDP
 4. **Audio:** SRTP-encrypted audio data (PCMA/G.711a, 8kHz) is received
 5. **Recording:** SRTP packets are decrypted and saved as WAV file
-6. **End:** After recording duration expires, a SIP BYE is automatically sent
+6. **End:** After recording duration expires, a SIP BYE is automatically sent (not while a phone is connected)
 
 #### NAT Traversal
 

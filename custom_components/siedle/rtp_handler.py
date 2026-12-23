@@ -319,7 +319,7 @@ class DtmfDetector:
         self._code_timeout = code_timeout
         self._accumulated = ""
         self._last_digit_time = 0.0
-        self._last_event: Optional[int] = None  # Track last RFC 4733 event to deduplicate
+        self._last_event: Optional[int] = None  # RTP timestamp of the last key press
         self._last_digit: Optional[Tuple[str, str]] = None  # (digit, source) of the last key press
         self._lock = threading.Lock()
         self._timer: Optional[threading.Timer] = None
@@ -346,15 +346,11 @@ class DtmfDetector:
         if not end_bit:
             return None
         
-        # Deduplicate: RFC 4733 sends end packets multiple times (retransmission)
-        if event_code == self._last_event:
+        # RFC 4733 repeats the end packet; all packets of one key press carry
+        # the same timestamp, the next key press has another one.
+        if packet.timestamp == self._last_event:
             return None
-        self._last_event = event_code
-        
-        # Reset dedup after short delay (next digit could be same)
-        def _reset_dedup():
-            self._last_event = None
-        threading.Timer(0.3, _reset_dedup).start()
+        self._last_event = packet.timestamp
         
         digit = DTMF_EVENT_MAP.get(event_code)
         if not digit:
@@ -887,7 +883,7 @@ class RtpBridge:
         """Set callback for received audio packets."""
         self._on_audio_received = callback
     
-    def set_on_recording_stopped(self, callback: Callable[[], None]):
+    def set_on_recording_stopped(self, callback: Optional[Callable[[], None]]):
         """Set callback for when recording stops (e.g., after duration expires).
         
         This allows the SIP manager to auto-hangup when recording finishes.

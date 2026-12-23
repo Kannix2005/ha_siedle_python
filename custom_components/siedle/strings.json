@@ -8,6 +8,10 @@
       "qr_scan": {
         "title": "Scan QR Code",
         "description": "Please scan the QR code from your Siedle app using your phone's camera.\n\nAfter scanning, you will be redirected back automatically."
+      },
+      "reauth_confirm": {
+        "title": "Sign in to Siedle again",
+        "description": "Siedle no longer accepts the stored credentials. Have a new QR code for a device created and scan it in the next step. Entities and options are kept."
       }
     },
     "error": {
@@ -19,7 +23,8 @@
       "already_configured": "This Siedle device is already configured.",
       "invalid_qr": "Invalid QR code data.",
       "cannot_connect": "Cannot connect to Siedle server.",
-      "unknown": "Unknown error occurred."
+      "unknown": "Unknown error occurred.",
+      "reauth_successful": "Signed in again."
     }
   },
   "options": {
@@ -33,7 +38,6 @@
           "call_forwarding": "Call Forwarding",
           "forward_schedule": "Forwarding Schedule",
           "dtmf_settings": "DTMF Door Opener",
-          "announcement": "Wait Announcement",
           "recording": "Recording",
           "fritzbox": "Fritz!Box Integration"
         }
@@ -91,14 +95,6 @@
           "dtmf_light_code": "Light toggle code (e.g., * or 56*)"
         }
       },
-      "announcement": {
-        "title": "Wait Announcement",
-        "description": "Play a 'please wait' announcement to the door station visitor while the call is being forwarded.\n\nProvide a WAV file (8kHz, 16-bit, mono) in the config folder. If no file is set, a short beep tone will be played.",
-        "data": {
-          "announcement_enabled": "Enable wait announcement",
-          "announcement_file": "WAV file path (relative to config, e.g., siedle/bitte_warten.wav)"
-        }
-      },
       "recording": {
         "title": "Recording",
         "description": "Configure automatic recording when doorbell rings.",
@@ -119,6 +115,19 @@
           "fritzbox_password": "Fritz!Box password",
           "fritzbox_phone_number": "Number to dial (e.g., **9)"
         }
+      }
+    }
+  },
+  "selector": {
+    "weekday": {
+      "options": {
+        "0": "Monday",
+        "1": "Tuesday",
+        "2": "Wednesday",
+        "3": "Thursday",
+        "4": "Friday",
+        "5": "Saturday",
+        "6": "Sunday"
       }
     }
   },
