@@ -3,6 +3,7 @@ import json
 import asyncio
 import logging
 import os
+import re
 from datetime import timedelta
 
 from homeassistant.config_entries import ConfigEntry
@@ -88,6 +89,7 @@ from .fcm_handler import SiedleFCMHandler
 from .recordings import (
     LEGACY_RECORDING_PATH,
     RECORDING_URL,
+    collect_recordings,
     is_public_path,
     move_recordings,
     recording_file,
@@ -158,6 +160,20 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 if os.path.isdir(old_dir):
                     _LOGGER.warning("Some files are still in %s, please move them yourself", old_dir)
         hass.config_entries.async_update_entry(entry, options=options, minor_version=2)
+    if entry.version == 1 and entry.minor_version < 3:
+        # 1.2 -> 1.3: recordings were written next to the folder they are read from
+        base_dir = hass.config.path(entry.options.get(CONF_RECORDING_PATH, DEFAULT_RECORDING_PATH))
+        try:
+            moved = await hass.async_add_executor_job(collect_recordings, base_dir)
+        except OSError as err:
+            _LOGGER.warning(
+                "Could not move the recordings in %s into its doorbell folder, "
+                "please move them yourself: %s", base_dir, err,
+            )
+        else:
+            if moved:
+                _LOGGER.info("Moved %d recordings into %s/doorbell", moved, base_dir)
+        hass.config_entries.async_update_entry(entry, minor_version=3)
     return True
 
 
@@ -374,7 +390,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                 # Wire DTMF action callback (F8) — fires HA events when DTMF actions are executed
                 if entry.options.get(CONF_DTMF_ENABLED, False):
                     def _dtmf_action_callback(action: str, code: str):
-                        _LOGGER.info("DTMF action: %s (code=%s)", action, code)
+                        _LOGGER.info("DTMF action: %s", action)
                         hass.loop.call_soon_threadsafe(
                             hass.bus.async_fire,
                             f"{DOMAIN}_dtmf_action",
@@ -390,22 +406,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                 _LOGGER.info("Starting new SIP Call Manager...")
                 started = await hass.async_add_executor_job(sip_manager.start)
                 
+                hass.data[DOMAIN][entry.entry_id]["sip_manager"] = sip_manager
+                hass.data[DOMAIN][entry.entry_id]["rtp_bridge"] = rtp_bridge
                 if started:
-                    hass.data[DOMAIN][entry.entry_id]["sip_manager"] = sip_manager
-                    hass.data[DOMAIN][entry.entry_id]["rtp_bridge"] = rtp_bridge
                     _LOGGER.info("SIP Call Manager started successfully")
                     # Notify sensors immediately that SIP is now connected
                     async_dispatcher_send(hass, SIGNAL_SIEDLE_CONNECTION_UPDATE)
                 else:
-                    _LOGGER.warning("SIP Call Manager failed to start - falling back to legacy SIP listener")
-                    # Close the half-open connection of the failed start
-                    await hass.async_add_executor_job(sip_manager.stop)
-                    sip_manager = None
-                    # Fallback to old SIP listener
-                    await hass.async_add_executor_job(
-                        siedle.start_sip_listener,
-                        lambda event_type, data: _sip_callback(hass, entry, event_type, data)
-                    )
+                    _LOGGER.warning("Siedle SIP server not reachable yet - retrying in the background")
             else:
                 _LOGGER.warning("No SIP credentials available - using legacy SIP listener")
                 # Fallback to old SIP listener
@@ -1269,6 +1277,20 @@ def _js_literal(value: str) -> str:
     )
 
 
+def _render_scanner_page(config_flow_id: str, callback_url: str, nonce: str) -> str:
+    """Fill the scanner page in a single pass.
+
+    One replace() after the other also expanded a placeholder that came in
+    with a request value, which broke out of the string and ran as script.
+    """
+    values = {
+        "%%CONFIG_FLOW_ID%%": _js_literal(config_flow_id),
+        "%%CALLBACK_URL%%": _js_literal(callback_url),
+        "%%NONCE%%": _js_literal(nonce),
+    }
+    return re.sub("|".join(values), lambda match: values[match.group()], QR_SCANNER_HTML)
+
+
 class SiedleRecordingView(HomeAssistantView):
     """Serve doorbell recordings to logged-in users (and to signed media URLs)."""
 
@@ -1330,12 +1352,7 @@ class SiedleQRScannerView(HomeAssistantView):
         callback_url = f"{scheme}://{host}/api/siedle/qr_callback"
 
         try:
-            html_content = (
-                QR_SCANNER_HTML
-                .replace("%%CONFIG_FLOW_ID%%", _js_literal(config_flow_id))
-                .replace("%%CALLBACK_URL%%", _js_literal(callback_url))
-                .replace("%%NONCE%%", _js_literal(nonce))
-            )
+            html_content = _render_scanner_page(config_flow_id, callback_url, nonce)
             return web.Response(text=html_content, content_type="text/html")
         except Exception as err:
             _LOGGER.error("Error building QR scanner page: %s", err)

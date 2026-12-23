@@ -378,7 +378,7 @@ class DtmfDetector:
                     and now - self._last_digit_time < self.CROSS_SOURCE_WINDOW):
                 return None
             self._last_digit = (digit, source)
-            _LOGGER.info(f"DTMF detected: '{digit}' (via {source})")
+            _LOGGER.info("DTMF digit detected (via %s)", source)
             self._accumulated += digit
             self._last_digit_time = now
             
@@ -407,7 +407,7 @@ class DtmfDetector:
             self._accumulated = ""
         
         if code and self._on_code:
-            _LOGGER.info(f"DTMF code complete: '{code}'")
+            _LOGGER.debug("DTMF code complete")
             try:
                 self._on_code(code)
             except Exception as e:
@@ -420,7 +420,7 @@ class DtmfDetector:
         """
         with self._lock:
             if self._accumulated.endswith(target_code):
-                _LOGGER.info(f"DTMF immediate match: '{target_code}' in '{self._accumulated}'")
+                _LOGGER.info("DTMF immediate match")
                 self._accumulated = ""
                 if self._timer:
                     self._timer.cancel()

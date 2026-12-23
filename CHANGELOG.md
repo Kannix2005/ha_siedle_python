@@ -5,6 +5,22 @@ Alle wichtigen Änderungen an diesem Projekt werden hier dokumentiert.
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [3.2.6] - 2026-12-23
+
+### Sicherheit
+- **Über einen präparierten Link auf die QR-Scanner-Seite ließ sich fremder Code ausführen.** Die Seite ist ohne Anmeldung erreichbar. Öffnete jemand mit angemeldetem Browser einen solchen Link auf die eigene Home-Assistant-Adresse, konnte der Code auf die Anmeldung zugreifen. Ein Update wird dringend empfohlen.
+- SRTP-Schlüssel, die SIP-Anmeldeantwort und die Türöffner-Codes stehen nicht mehr im Log, ebenso wenig die signierten Daten beim Öffnen der Tür und bei fehlgeschlagenen Anfragen an Siedle.
+
+### Geändert
+- Das Event `siedle_call_state` enthält beim Klingeln kein Feld `sdp` mehr. Es enthielt den SRTP-Schlüssel des Gesprächs.
+
+### Behoben
+- **Neue Aufnahmen erschienen nicht in der Mediathek und ließen sich nicht abrufen.** Sie wurden neben dem Ordner `doorbell` gespeichert, gelesen wird aber aus ihm. Vorhandene Aufnahmen werden beim Update einmalig dorthin verschoben.
+- **Der QR-Scanner funktionierte bei der ersten Einrichtung nicht**, weil Home Assistant die Scanner-Bibliothek erst nach der Einrichtung auslieferte (vermutlich die Ursache von #38).
+- **War der Siedle-SIP-Server beim Start von Home Assistant nicht erreichbar, blieb SIP bis zum Neuladen aus.** Die Verbindung wird jetzt im Hintergrund weiter versucht.
+- Klingelte es kurz hintereinander, konnte das verspätete Ende des ersten Rufs den zweiten beenden.
+- Wurde die Integration während eines neuen Verbindungsaufbaus entladen, blieb die alte SIP-Verbindung aktiv, und Klingeln wurde danach doppelt gemeldet.
+
 ## [3.2.5] - 2026-12-02
 
 ### Behoben

@@ -74,7 +74,7 @@ class SiedleFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Siedle."""
 
     VERSION = 1
-    MINOR_VERSION = 2
+    MINOR_VERSION = 3
 
     def __init__(self):
         """Initialize the config flow."""
@@ -83,13 +83,17 @@ class SiedleFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_user(self, user_input=None):
         """Handle the initial step - redirect to external QR scanner."""
         # Ensure that the QR views are registered
-        from . import SiedleQRCallbackView, SiedleQRScannerView
+        from . import SiedleQRCallbackView, SiedleQRScannerScriptView, SiedleQRScannerView
         try:
             self.hass.http.register_view(SiedleQRCallbackView())
         except ValueError:
             pass  # already registered by async_setup
         try:
             self.hass.http.register_view(SiedleQRScannerView())
+        except ValueError:
+            pass  # already registered by async_setup
+        try:
+            self.hass.http.register_view(SiedleQRScannerScriptView())
         except ValueError:
             pass  # already registered by async_setup
 
