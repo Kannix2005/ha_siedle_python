@@ -5,7 +5,7 @@ video.py. Not tested with a real door camera yet.
 """
 import logging
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from homeassistant.components.camera import Camera, CameraEntityFeature
 from homeassistant.config_entries import ConfigEntry
@@ -39,7 +39,7 @@ class SiedleDoorCamera(Camera):
     """Siedle door station camera entity.
     
     Pulls pictures from the Siedle cloud while somebody looks at the camera
-    and shows the last one otherwise.
+    and keeps the last one for a short while.
     """
 
     _attr_has_entity_name = True
@@ -80,15 +80,22 @@ class SiedleDoorCamera(Camera):
     async def async_camera_image(
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:
-        """Return a fresh picture from the door camera, or the last one."""
-        image = await self.hass.async_add_executor_job(self._stream.fetch)
-        if image:
-            self._last_image = image
-            self._last_image_time = datetime.now()
-        if self._stream.active:
+        """Return a fresh picture from the door camera, or a recent one."""
+        try:
+            image = await self.hass.async_add_executor_job(self._stream.fetch)
+        finally:
+            # Also after an aborted request: the job goes on and may still
+            # open the stream.
             if self._idle_handle:
                 self._idle_handle.cancel()
             self._idle_handle = self.hass.loop.call_later(STREAM_IDLE_SECONDS, self._stop_stream)
+        if image:
+            self._last_image = image
+            self._last_image_time = datetime.now()
+        elif (self._last_image_time is None
+                or datetime.now() - self._last_image_time > timedelta(seconds=STREAM_IDLE_SECONDS)):
+            # Do not pass the previous visitor off as the current picture
+            return None
         return self._last_image
 
     def _stop_stream(self) -> None:

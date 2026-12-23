@@ -179,7 +179,6 @@ class Siedle:
             decrypted = unpad(decrypted_padded, AES.block_size)
         except ValueError as e:
             _LOGGER.error(f"Failed to unpad decrypted data: {e}")
-            _LOGGER.debug(f"Decrypted padded data (hex): {decrypted_padded.hex()}")
             # Try without unpadding (some implementations don't pad)
             decrypted = decrypted_padded.rstrip(b'\x00')
         
@@ -232,7 +231,7 @@ class Siedle:
         
         # Check for required fields
         if "id" not in response:
-            _LOGGER.error(f"API response missing 'id' field. Response: {response}")
+            _LOGGER.error(f"API response missing 'id' field. Fields: {sorted(response)}")
             raise KeyError("id field missing in API response - check if setupKey is valid")
         
         # Store important data
@@ -480,7 +479,7 @@ class Siedle:
             # returned None, and "open door" reported success on a 403/500.
             raise
         except requests.exceptions.RequestException as e:
-            _LOGGER.error("Error Siedle API: %s with data: %s" % (e, data))
+            _LOGGER.error("Error Siedle API: %s", e)
             raise
 
     def _put(self, endpoint, data, **params):
@@ -583,7 +582,7 @@ class Siedle:
                 response = self._post(endpoint, {
                     "transferSecret": self._transferSecret
                 })
-                _LOGGER.info(f"Endpoint activation successful via {endpoint}! Response: {response}")
+                _LOGGER.info(f"Endpoint activation successful via {endpoint}!")
                 return response
             except Exception as e:
                 _LOGGER.debug(f"Endpoint {endpoint} failed: {e}")
@@ -595,7 +594,7 @@ class Siedle:
             response = self._put("/api/endpoint/v1/endpoint", {
                 "transferSecret": self._transferSecret
             })
-            _LOGGER.info(f"Endpoint activation successful via PUT! Response: {response}")
+            _LOGGER.info("Endpoint activation successful via PUT!")
             return response
         except Exception as e:
             _LOGGER.error(f"All activation attempts failed. Last error: {e}")
@@ -674,7 +673,7 @@ class Siedle:
         endpoint = f"/api/endpoint/v1/endpoint/contacts/{contact_id}/doorOpenerRequest"
         response = self._post(endpoint, signed_data)
         
-        _LOGGER.info(f"Door opened successfully! Response: {response}")
+        _LOGGER.info("Door opened successfully!")
         return response
     
     def turnOnLight(self, contact_id=None):
@@ -702,7 +701,7 @@ class Siedle:
         endpoint = f"/api/endpoint/v1/endpoint/contacts/{contact_id}/doorLightRequest"
         response = self._post(endpoint, signed_data)
         
-        _LOGGER.info(f"Light toggled successfully! Response: {response}")
+        _LOGGER.info("Light toggled successfully!")
         return response
     
     def get_camera_id(self):
@@ -1036,7 +1035,7 @@ class Siedle:
         
         try:
             response = self._put("/api/endpoint/v1/endpoint/data", data)
-            _LOGGER.info(f"Push token registered successfully: {response}")
+            _LOGGER.info("Push token registered successfully")
             return response
         except Exception as e:
             _LOGGER.error(f"Failed to register push token: {e}")

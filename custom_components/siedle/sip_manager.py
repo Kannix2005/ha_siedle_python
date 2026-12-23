@@ -5,6 +5,7 @@ Supports call forwarding, answering, and audio bridging.
 """
 import asyncio
 import logging
+import os
 import socket
 import ssl
 import hashlib
@@ -26,6 +27,12 @@ _LOGGER = logging.getLogger(__name__)
 _SIP_STATUS_LINE = re.compile(r"^SIP/2\.0\s+(\d{3})(?:\s+(.*))?$")
 # RFC 3261: Request-Line = Method SP Request-URI SP SIP-Version
 _SIP_REQUEST_LINE = re.compile(r"^([A-Z]+) (\S+) SIP/2\.0$")
+
+
+def _redact(text: str) -> str:
+    """Mask SRTP keys and digest responses before a message goes into the log."""
+    text = re.sub(r"inline:\S+", "inline:<redacted>", text)
+    return re.sub(r'response="[^"]*"', 'response="<redacted>"', text)
 
 
 def _is_private_ip(host: str) -> bool:
@@ -238,6 +245,7 @@ class SipConnection:
         self._nonce: Optional[str] = None
         self._callbacks: List[Callable[[SipMessage], None]] = []
         self._running = False
+        self._stopped = False  # stop() is final, a connection is never reused
         self._listen_thread: Optional[threading.Thread] = None
         self._keepalive_thread: Optional[threading.Thread] = None
         
@@ -764,6 +772,12 @@ class SipConnection:
                 self._local_port = actual_addr[1]
                 _LOGGER.debug("%s: UDP socket ready (local %s:%s)", self.name, self._local_ip, self._local_port)
 
+            if self._stopped:
+                # stop() ran while the server was answering and found no socket
+                self._socket.close()
+                self._socket = None
+                return False
+
             self._connected = True
             return True
 
@@ -813,7 +827,7 @@ class SipConnection:
                     _LOGGER.debug("%s: Auth challenge: realm=%s", self.name, self._realm)
 
                     auth_register = self._create_register(with_auth=True)
-                    _LOGGER.debug("%s: Auth REGISTER:\n%s", self.name, auth_register.decode()[:800])
+                    _LOGGER.debug("%s: Auth REGISTER:\n%s", self.name, _redact(auth_register.decode())[:800])
                     self.send(auth_register)
 
                     response = self._recv_blocking()
@@ -1011,6 +1025,10 @@ class SipConnection:
         
         self._running = True
         self._connection_lost = False
+        if self._stopped:
+            self._running = False
+            self._connection_lost = True
+            return
         self._last_recv_time = time.time()
         self._last_register_time = time.time()
         self._listen_thread = threading.Thread(target=self._listen_loop, daemon=True)
@@ -1207,6 +1225,7 @@ class SipConnection:
     
     def stop(self):
         """Stop connection and listen loop."""
+        self._stopped = True
         self._running = False
         self._registered = False
         self._connected = False
@@ -1344,6 +1363,7 @@ class SipCallManager:
         # State
         self._state = CallState.IDLE
         self._running = False
+        self._stop_event = threading.Event()  # wakes the health monitor on stop()
         
         # Callbacks (support multiple callbacks per event)
         self._on_doorbell_callbacks: List[Callable[[dict], None]] = []
@@ -1538,28 +1558,28 @@ class SipCallManager:
         
         def on_dtmf_digit(digit: str):
             """Handle individual DTMF digit."""
-            _LOGGER.info(f"DTMF digit from phone: '{digit}'")
+            _LOGGER.debug("DTMF digit from phone")
             
             # Check for single-character door opener code
             if len(self.dtmf_door_code) == 1 and digit == self.dtmf_door_code:
-                _LOGGER.info("DTMF door opener triggered! Code: '%s'", digit)
+                _LOGGER.info("DTMF door opener triggered!")
                 self._execute_dtmf_action("open_door", digit)
             
             # Check for single-character light code
             if len(self.dtmf_light_code) == 1 and digit == self.dtmf_light_code:
-                _LOGGER.info("DTMF light toggle triggered! Code: '%s'", digit)
+                _LOGGER.info("DTMF light toggle triggered!")
                 self._execute_dtmf_action("toggle_light", digit)
         
         def on_dtmf_code(code: str):
             """Handle completed DTMF code sequence."""
-            _LOGGER.info(f"DTMF code sequence: '{code}'")
+            _LOGGER.info("DTMF code sequence received (%d digits)", len(code))
             
             # Check multi-digit codes
             if len(self.dtmf_door_code) > 1 and code.endswith(self.dtmf_door_code):
-                _LOGGER.info("DTMF door opener (multi-digit): '%s'", code)
+                _LOGGER.info("DTMF door opener (multi-digit) triggered!")
                 self._execute_dtmf_action("open_door", code)
             elif len(self.dtmf_light_code) > 1 and code.endswith(self.dtmf_light_code):
-                _LOGGER.info("DTMF light toggle (multi-digit): '%s'", code)
+                _LOGGER.info("DTMF light toggle (multi-digit) triggered!")
                 self._execute_dtmf_action("toggle_light", code)
         
         self.rtp_bridge.set_dtmf_callbacks(
@@ -1567,7 +1587,7 @@ class SipCallManager:
             on_code=on_dtmf_code,
             code_timeout=3.0,
         )
-        _LOGGER.info(f"DTMF detection configured: door='{self.dtmf_door_code}', light='{self.dtmf_light_code}'")
+        _LOGGER.info("DTMF detection configured")
     
     def _execute_dtmf_action(self, action: str, code: str):
         """Execute a DTMF-triggered action (F8)."""
@@ -1642,6 +1662,21 @@ class SipCallManager:
             return True
 
         self._handled_call_ids[call_id] = now
+        return False
+
+    def _belongs_to_call(self, conn: SipConnection, msg: SipMessage, call: Optional[SipCall]) -> bool:
+        """Check a BYE or CANCEL against the current call; answer it if it is for another one.
+
+        A new doorbell INVITE replaces the previous call, whose CANCEL or BYE
+        may still arrive afterwards. It must not end the new call.
+        """
+        if call and msg.call_id == call.call_id:
+            return True
+        _LOGGER.info("%s: %s for a call that is not active - ignored", conn.name, msg.method)
+        if msg.call_id in self._handled_call_ids:
+            self._send_ok_response(conn, msg)
+        else:
+            conn.send(conn.create_response(msg, 481, "Call/Transaction Does Not Exist"))
         return False
 
     @_call_locked
@@ -1719,10 +1754,9 @@ class SipCallManager:
                 "call_id": msg.call_id,
                 "caller_id": caller_id,
                 "caller_host": caller_host,
-                "sdp": msg.body,
             }
             
-            _LOGGER.debug("Siedle INVITE SDP:\n%s", re.sub(r"inline:\S+", "inline:<redacted>", msg.body or ""))
+            _LOGGER.debug("Siedle INVITE SDP:\n%s", _redact(msg.body or ""))
 
             # F12: Identify doorbell button
             button_name = self._identify_doorbell_button(caller_id, msg.from_header)
@@ -1772,11 +1806,15 @@ class SipCallManager:
                 self._answer_siedle_call()
         
         elif msg.is_request and msg.method == "BYE":
+            if not self._belongs_to_call(self._siedle_conn, msg, self._siedle_call):
+                return
             _LOGGER.info("Siedle: BYE received - call ended")
             self._send_ok_response(self._siedle_conn, msg)
             self._end_call()
         
         elif msg.is_request and msg.method == "CANCEL":
+            if not self._belongs_to_call(self._siedle_conn, msg, self._siedle_call):
+                return
             _LOGGER.info("Siedle: CANCEL received — caller hung up before answer")
             self._send_ok_response(self._siedle_conn, msg)
             
@@ -1798,7 +1836,7 @@ class SipCallManager:
         elif msg.is_request and msg.method == "ACK":
             _LOGGER.info("Siedle: ACK received - call fully established, RTP should now flow")
             # ACK doesn't require a response
-            if self._hangup_after_ack:
+            if self._hangup_after_ack and self._siedle_call and msg.call_id == self._siedle_call.call_id:
                 self._finish_answer_hangup()
 
         elif msg.is_request:
@@ -1809,7 +1847,10 @@ class SipCallManager:
             _LOGGER.debug(f"Siedle: SIP response {msg.status_code} {msg.status_text}")
 
             # Responses to a door call we placed ourselves (call_door service).
-            if self._door_call_outgoing and self._siedle_call:
+            # Late answers to an earlier call or to a BYE do not concern it.
+            if (self._door_call_outgoing and self._siedle_call
+                    and msg.call_id == self._siedle_call.call_id
+                    and (msg.cseq or "").upper().endswith("INVITE")):
                 if msg.status_code in (180, 183):
                     _LOGGER.info("Door call: ringing")
                 elif msg.status_code == 200:
@@ -1867,6 +1908,8 @@ class SipCallManager:
             self._handle_external_info(msg)
         
         elif msg.is_request and msg.method == "BYE":
+            if not self._belongs_to_call(self._external_conn, msg, self._external_call):
+                return
             _LOGGER.info("External: BYE received — phone hung up")
             self._send_ok_response(self._external_conn, msg)
             # Propagate: also hang up Siedle side
@@ -1914,7 +1957,7 @@ class SipCallManager:
                 _LOGGER.debug("External: retransmitted 200 OK — ACK sent again")
                 return
             _LOGGER.info("External: 200 OK — Phone picked up! ACK sent")
-            _LOGGER.debug("External 200 OK SDP:\n%s", msg.body or "")
+            _LOGGER.debug("External 200 OK SDP:\n%s", _redact(msg.body or ""))
             
             # F1: Cancel forward timeout — phone answered
             self._cancel_forward_timeout()
@@ -2017,7 +2060,7 @@ class SipCallManager:
             (v for k, v in msg.header_list if k.lower() in ("content-type", "c")), ""
         ).lower()
         body = msg.body.strip()
-        _LOGGER.debug("External: INFO (%s): %r", content_type, body[:100])
+        _LOGGER.debug("External: INFO (%s)", content_type)
         
         digit = None
         if "dtmf-relay" in content_type:
@@ -2453,7 +2496,7 @@ class SipCallManager:
         _LOGGER.info(f"SDP for 200 OK: sdp_ip={sdp_ip}, rtp_port={sdp_rtp_port}, proto={media_proto}, srtp={'enabled' if srtp_crypto else 'disabled'}")
         if sdp_ip != local_ip:
             _LOGGER.info(f"NAT: SDP uses external IP {sdp_ip} (local={local_ip}), external RTP port {sdp_rtp_port} (local={local_rtp_port})")
-        _LOGGER.debug(f"SDP body:\n{sdp}")
+        _LOGGER.debug("SDP body:\n%s", _redact(sdp))
         
         # Parse original INVITE to create proper response
         if self._siedle_call.invite_data:
@@ -2462,7 +2505,7 @@ class SipCallManager:
             self._siedle_call.local_sdp = sdp
             
             # Log the full raw 200 OK for diagnostics
-            _LOGGER.debug(f"Raw 200 OK:\n{response.decode('utf-8', errors='replace')}")
+            _LOGGER.debug("Raw 200 OK:\n%s", _redact(response.decode('utf-8', errors='replace')))
             
             # Log our own Via and Contact to debug NAT issues
             response_msg = SipConnection.parse_message(response)
@@ -2487,10 +2530,7 @@ class SipCallManager:
             if self.recording_enabled and self.rtp_bridge and self.recording_path:
                 try:
                     _LOGGER.info(f"Starting automatic recording: {self.recording_path}")
-                    self._current_recording_file = self.rtp_bridge.start_recording(
-                        self.recording_path,
-                        duration=self.recording_duration
-                    )
+                    self._start_recording()
                     _LOGGER.info(f"Recording started: {self._current_recording_file}")
                 except Exception as e:
                     _LOGGER.error(f"Failed to start recording: {e}")
@@ -2649,20 +2689,29 @@ class SipCallManager:
             if self.recording_enabled and self.recording_path:
                 try:
                     _LOGGER.info(f"Starting recording (bridge mode): {self.recording_path}")
-                    self._current_recording_file = self.rtp_bridge.start_recording(
-                        self.recording_path, duration=self.recording_duration
-                    )
+                    self._start_recording()
                     _LOGGER.info(f"Recording started: {self._current_recording_file}")
                 except Exception as e:
                     _LOGGER.error(f"Failed to start recording: {e}")
             
             _LOGGER.info(f"=== Bridge active: Siedle ↔ {ext_rtp[0]}:{ext_rtp[1]} ===")
     
+    def _start_recording(self) -> str:
+        """Record into the folder the media library and the recording view read."""
+        self._current_recording_file = self.rtp_bridge.start_recording(
+            os.path.join(self.recording_path, "doorbell"),
+            duration=self.recording_duration,
+        )
+        return self._current_recording_file
+
     @_call_locked
     def _end_call(self):
         """End active call on both sides and fully clean up for next call."""
         _LOGGER.info(f"Ending call... (state={self._state}, siedle_call={'yes' if self._siedle_call else 'no'}, external_call={'yes' if self._external_call else 'no'})")
         self._door_call_outgoing = False
+        with self._hangup_lock:
+            # The pending hangup belongs to this call, not to the next one
+            self._hangup_after_ack = False
         
         # F1: Cancel forward timeout timer
         self._cancel_forward_timeout()
@@ -2754,7 +2803,7 @@ class SipCallManager:
                 self._hangup_after_ack = True
             if self._answer_siedle_call_to_end():
                 # RFC 3261 §15: BYE only after the ACK; do not wait forever
-                threading.Timer(2.0, self._finish_answer_hangup).start()
+                threading.Timer(2.0, self._finish_answer_hangup, args=(call.call_id,)).start()
                 return True
             with self._hangup_lock:
                 self._hangup_after_ack = False
@@ -2801,8 +2850,14 @@ class SipCallManager:
             return False
 
     @_call_locked
-    def _finish_answer_hangup(self):
-        """Send the BYE for a call that hangup() answered only to end it."""
+    def _finish_answer_hangup(self, call_id: Optional[str] = None):
+        """Send the BYE for a call that hangup() answered only to end it.
+
+        The timer passes the call it was started for; by the time it fires
+        another call may be active.
+        """
+        if call_id and (not self._siedle_call or self._siedle_call.call_id != call_id):
+            return
         with self._hangup_lock:
             if not self._hangup_after_ack:
                 return
@@ -2810,19 +2865,24 @@ class SipCallManager:
         self._end_call()
     
     def start(self) -> bool:
-        """Start SIP manager."""
+        """Start SIP manager.
+
+        Returns False if the Siedle server could not be reached yet; the
+        health monitor then keeps trying in the background.
+        """
         _LOGGER.info("Starting SIP Call Manager...")
         _LOGGER.info(f"Siedle SIP config: host={self.siedle_config.host}, port={self.siedle_config.port}, transport={self.siedle_config.transport.value}")
         
         # Connect to Siedle SIP
         self._siedle_conn = SipConnection(self.siedle_config, name="Siedle-SIP")
-        if not self._siedle_conn.register():
-            _LOGGER.error("Failed to register with Siedle SIP server!")
-            return False
-        
-        _LOGGER.info("Registered with Siedle SIP - starting listen loop...")
-        self._siedle_conn.add_callback(self._handle_siedle_message)
-        self._siedle_conn.start_listen_loop()
+        registered = self._siedle_conn.register()
+        if registered:
+            _LOGGER.info("Registered with Siedle SIP - starting listen loop...")
+            self._siedle_conn.add_callback(self._handle_siedle_message)
+            self._siedle_conn.start_listen_loop()
+        else:
+            # Mark the connection as lost so the health monitor retries
+            self._siedle_conn.stop()
         
         # Connect to external SIP if configured
         if self.external_config:
@@ -2842,7 +2902,7 @@ class SipCallManager:
         self._health_thread.start()
         
         _LOGGER.info("SIP Call Manager started")
-        return True
+        return registered
     
     def _reconnect_siedle(self):
         """Reconnect to Siedle SIP server."""
@@ -2857,7 +2917,11 @@ class SipCallManager:
 
         # Create new connection
         self._siedle_conn = SipConnection(self.siedle_config, name="Siedle-SIP")
-        if self._siedle_conn.register():
+        registered = self._siedle_conn.register()
+        if not self._running:
+            self._siedle_conn.stop()  # unloaded in the meantime
+            return False
+        if registered:
             _LOGGER.info("Siedle SIP reconnected successfully!")
             self._siedle_conn.add_callback(self._handle_siedle_message)
             self._siedle_conn.start_listen_loop()
@@ -2891,7 +2955,11 @@ class SipCallManager:
                 _LOGGER.debug("Error stopping old external SIP connection: %s", e)
 
         self._external_conn = SipConnection(self.external_config, name="External-SIP")
-        if self._external_conn.register():
+        registered = self._external_conn.register()
+        if not self._running:
+            self._external_conn.stop()  # unloaded in the meantime
+            return False
+        if registered:
             _LOGGER.info("External SIP reconnected successfully!")
             self._external_conn.add_callback(self._handle_external_message)
             self._external_conn.start_listen_loop()
@@ -2907,8 +2975,7 @@ class SipCallManager:
         reconnect_delay = 10  # seconds between reconnect attempts
         
         while self._running:
-            time.sleep(5)  # Check every 5 seconds
-            if not self._running:
+            if self._stop_event.wait(5):  # Check every 5 seconds
                 break
             
             # Check Siedle connection
@@ -2926,11 +2993,11 @@ class SipCallManager:
                     if self._reconnect_siedle():
                         break
                     _LOGGER.warning(f"Siedle reconnect attempt {attempt + 1}/3 failed, waiting {reconnect_delay}s...")
-                    time.sleep(reconnect_delay)
+                    self._stop_event.wait(reconnect_delay)
                 else:
                     if self._running:
                         _LOGGER.error("Failed to reconnect to Siedle SIP after 3 attempts — will keep trying")
-                        time.sleep(60)  # Wait longer before next cycle
+                        self._stop_event.wait(60)  # Wait longer before next cycle
                         continue
             
             # Check external connection
@@ -2942,7 +3009,7 @@ class SipCallManager:
                     if self._reconnect_external():
                         break
                     _LOGGER.warning(f"External reconnect attempt {attempt + 1}/3 failed, waiting {reconnect_delay}s...")
-                    time.sleep(reconnect_delay)
+                    self._stop_event.wait(reconnect_delay)
         
         _LOGGER.info("SIP health monitor stopped")
     
@@ -2950,6 +3017,7 @@ class SipCallManager:
         """Stop SIP manager."""
         _LOGGER.info("Stopping SIP Call Manager...")
         self._running = False
+        self._stop_event.set()
         
         if self._siedle_call:
             self._end_call()

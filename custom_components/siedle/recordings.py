@@ -4,6 +4,7 @@ Everything below config/www is served at /local/ without a login, so
 recordings must not be stored there.
 """
 import os
+import re
 import shutil
 from typing import Optional
 
@@ -46,4 +47,23 @@ def move_recordings(old_dir: str, new_dir: str) -> int:
             moved += 1
         if not os.listdir(root):
             os.rmdir(root)
+    return moved
+
+
+def collect_recordings(base_dir: str) -> int:
+    """Move recordings that lie next to the doorbell folder into it.
+
+    Up to 3.2.5 new recordings were written there, where neither the media
+    library nor the recording view looks. Returns how many were moved.
+    """
+    if not os.path.isdir(base_dir):
+        return 0
+    target_dir = os.path.join(base_dir, "doorbell")
+    moved = 0
+    for name in os.listdir(base_dir):
+        target = os.path.join(target_dir, name)
+        if re.fullmatch(r"doorbell_\d{8}_\d{6}\.wav", name) and not os.path.exists(target):
+            os.makedirs(target_dir, exist_ok=True)
+            shutil.move(os.path.join(base_dir, name), target)
+            moved += 1
     return moved

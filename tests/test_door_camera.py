@@ -1,12 +1,25 @@
 """Door camera: the app asks the cloud for a video stream and pulls single JPEGs from it."""
+import asyncio
 import importlib
+import time
+import types
 import unittest
+from datetime import timedelta
 from unittest import mock
 
+import test_forwarding_switch  # stubs homeassistant
 import test_api_errors  # stubs requests and registers the siedle_ut package
 
 api = test_api_errors.api
 video = importlib.import_module("siedle_ut.video")
+
+
+class _Camera:
+    hass = None
+
+
+test_forwarding_switch._stub("homeassistant.components.camera", Camera=_Camera, CameraEntityFeature=int)
+camera = importlib.import_module("siedle_ut.camera")
 
 STREAM = {"id": "s1", "cameraId": "cam1", "videoSourceUrl": "https://sus2.siedle.com/v/s1/data"}
 
@@ -126,6 +139,46 @@ class DoorCameraStreamTest(unittest.TestCase):
         self.assertIsNone(self.stream.fetch())
         self.assertEqual(self.api.calls, ["start", "image", "image", "stop"])
         self.assertFalse(self.stream.active)
+
+
+class CameraEntityTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.api = FakeApi()
+        self.stream = video.DoorCameraStream(self.api)
+
+    def entity(self):
+        loop = asyncio.get_running_loop()
+        hass = types.SimpleNamespace(
+            loop=loop,
+            async_add_executor_job=lambda func, *args: loop.run_in_executor(None, func, *args),
+        )
+        cam = camera.SiedleDoorCamera(hass, types.SimpleNamespace(entry_id="e"), self.stream)
+        cam.hass = hass
+        return cam
+
+    async def test_stream_is_closed_after_an_aborted_request(self):
+        start = self.api.start_video_stream
+
+        def slow_start(camera_id):
+            time.sleep(0.2)
+            return start(camera_id)
+
+        self.api.start_video_stream = slow_start
+        with mock.patch.object(camera, "STREAM_IDLE_SECONDS", 0.05):
+            with self.assertRaises(asyncio.TimeoutError):
+                await asyncio.wait_for(self.entity().async_camera_image(), 0.02)
+            await asyncio.sleep(0.5)
+        self.assertEqual(self.api.calls, ["start", "image", "stop"])
+        self.assertFalse(self.stream.active)
+
+    async def test_an_old_picture_is_not_returned_as_a_new_one(self):
+        cam = self.entity()
+        self.assertEqual(await cam.async_camera_image(), b"jpeg")
+        self.api.fail = {"image"}
+        self.assertEqual(await cam.async_camera_image(), b"jpeg")  # still recent
+        cam._last_image_time -= timedelta(seconds=camera.STREAM_IDLE_SECONDS + 1)
+        self.assertIsNone(await cam.async_camera_image())
+        await cam.async_will_remove_from_hass()
 
 
 if __name__ == "__main__":
