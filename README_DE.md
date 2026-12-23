@@ -159,7 +159,7 @@ Bei aktivierter Aufnahme wird der Anruf automatisch angenommen (Auto-Answer), di
 | MQTT | An | MQTT-Verbindung für den Gerätestatus |
 | SIP | An | SIP-Registrierung für Klingelerkennung und Anrufverarbeitung (ohne sie gibt es keine Anrufstatus-/Auflegen-Entitäten und keine Weiterleitung) |
 
-FCM ist die **primäre und zuverlässigste Methode** zur Klingelerkennung. Die Integration emuliert ein Android-Gerät und empfängt Firebase Cloud Messages direkt.
+Die Integration emuliert ein Android-Gerät und empfängt die Klingel-Pushes (Firebase Cloud Messages) direkt. Ein Klingeln zählt einmal: Ist SIP verbunden, meldet es der SIP-Ruf, und der Push springt nur ein, wenn binnen 5 Sekunden kein Ruf folgt. Ohne SIP meldet der Push das Klingeln sofort.
 
 > ⚠️ **Hinweis zu Push-Limits:** Die Siedle-Server senden bei mehrmaligem Klingeln innerhalb von **10 Minuten nur eine einzige Push-Nachricht**. Dies ist eine Limitierung des Siedle-Systems, nicht der Integration. Die Integration erkennt alle Klingelvorgänge über SIP INVITE — nur die FCM-Push-Benachrichtigung wird gedrosselt.
 

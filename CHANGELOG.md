@@ -5,6 +5,14 @@ Alle wichtigen Änderungen an diesem Projekt werden hier dokumentiert.
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [3.2.8] - 2026-12-23
+
+### Behoben
+- **Klingeln per FCM-Push wurde nie gemeldet.** Die Pushes kamen an, wurden aber wegen ihres Formats still verworfen, während der Status „verbunden" zeigte. Ohne SIP blieb das Klingeln dadurch ganz aus.
+- Ein Klingeln, das per Push und per SIP ankommt, zählt einmal. Ist SIP verbunden, meldet es der SIP-Ruf; der Push springt ein, wenn binnen 5 Sekunden kein Ruf folgt.
+- Pushes, die älter als 60 Sekunden sind, lösen kein Klingeln aus. Bereits empfangene werden bei Google bestätigt und nicht nach jedem Neustart erneut zugestellt.
+- Beim Herunterfahren von Home Assistant werden SIP und FCM getrennt. Ein Klingeln in dieser Zeit führte zu Fehlern im Log und einem hängenden Ruf.
+
 ## [3.2.7] - 2026-12-23
 
 ### Hinzugefügt

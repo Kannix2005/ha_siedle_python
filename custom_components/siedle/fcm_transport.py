@@ -32,7 +32,10 @@ import time
 from typing import Optional
 
 from fcm_receiver import FCMClient
-from fcm_receiver.fcm_socket import FCMSocketHandler
+from fcm_receiver.fcm_socket import K_LOGIN_REQUEST, KMCS_VERSION, FCMSocketHandler
+from fcm_receiver.marshal_manual import marshal_login_request
+from fcm_receiver.messages_manual import LoginRequest, Setting
+from fcm_receiver.proto_manual import put_uvarint
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -247,6 +250,29 @@ class SafeFCMClient(FCMClient):
         self._socket.on_close = self._on_socket_close
         self._socket.on_tag = self._on_tag_internal
         self._connect_lock = threading.Lock()
+
+    def _build_login_request_packet(self) -> bytes:
+        """Same as in fcm-receiver, but acknowledges every received push.
+
+        The library sends the last two IDs only; Google delivered all other
+        pushes again on each connect.
+        """
+        user = str(self.android_id)
+        payload = marshal_login_request(LoginRequest(
+            id="chrome-63.0.3234.0",
+            domain="mcs.android.com",
+            user=user,
+            resource=user,
+            auth_token=str(self.security_token),
+            device_id="android-" + format(self.android_id, "x"),
+            setting=[Setting(name="new_vc", value="1")],
+            received_persistent_id=list(self.persistent_ids),
+            adaptive_heartbeat=False,
+            use_rmq2=True,
+            auth_service=2,  # ANDROID_ID
+            network_type=1,
+        ))
+        return bytes([KMCS_VERSION, K_LOGIN_REQUEST]) + bytes(put_uvarint(len(payload))) + payload
 
     def _connect_and_start(self) -> None:
         if self._stop.is_set():

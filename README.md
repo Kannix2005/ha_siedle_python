@@ -160,7 +160,7 @@ When recording is enabled, the call is automatically answered (Auto-Answer), aud
 | MQTT | On | MQTT connection for device status |
 | SIP | On | SIP registration for doorbell detection and call handling (without it there are no call status/hangup entities and no forwarding) |
 
-FCM is the **primary and most reliable method** for doorbell detection. The integration emulates an Android device and receives Firebase Cloud Messages directly.
+The integration emulates an Android device and receives the doorbell pushes (Firebase Cloud Messages) directly. One press counts as one ring: while SIP is connected the SIP call reports it, and the push only steps in if no call follows within 5 seconds. Without SIP the push reports the ring at once.
 
 > ⚠️ **Note on Push Limits:** The Siedle servers send only **one single push notification** when the doorbell is pressed multiple times within **10 minutes**. This is a limitation of the Siedle system, not the integration. The integration detects all doorbell events via SIP INVITE — only the FCM push notification is throttled.
 

@@ -44,6 +44,11 @@ SIEDLE_FIREBASE = {
 # Siedle API for FCM registration
 SIEDLE_FCM_ENDPOINT = "https://sus2.siedle.com/sus2/api/endpoint/v1/endpoint/data"
 
+# A push older than this is not a visitor at the door anymore
+FCM_MAX_AGE = 60
+# IDs of received pushes to remember
+FCM_KEEP_IDS = 100
+
 
 class SiedleFCMHandler:
     """
@@ -65,6 +70,7 @@ class SiedleFCMHandler:
         device_name: str = "Home Assistant",
         fcm_credentials_file: Optional[str] = None,
         token_provider: Optional[Callable[[], Optional[str]]] = None,
+        on_ring: Optional[Callable[[Callable[[], None], float], None]] = None,
     ):
         """Initialize the FCM handler."""
         self._hass = hass
@@ -75,10 +81,16 @@ class SiedleFCMHandler:
         # left the push registration broken. The provider fetches the current
         # token at call time instead.
         self._token_provider = token_provider
+        # Decides in the event loop whether a push is a ring of its own; gets
+        # the function that fires the events and the age of the push.
+        self._on_ring = on_ring or (lambda fire, age: fire())
         self._shared_secret = shared_secret
         self._device_name = device_name
         self._fcm_credentials_file = fcm_credentials_file or hass.config.path(
             ".storage", f"siedle_fcm_{entry_id}.json"
+        )
+        self._received_ids_file = hass.config.path(
+            ".storage", f"siedle_fcm_received_{entry_id}.json"
         )
         
         self._client = None
@@ -161,6 +173,10 @@ class SiedleFCMHandler:
             self._load_or_create_credentials
         )
         
+        self._client.persistent_ids = await self._hass.async_add_executor_job(
+            self._load_received_ids
+        )
+
         if not success:
             _LOGGER.error("Failed to setup FCM credentials")
             return False
@@ -559,6 +575,7 @@ class SiedleFCMHandler:
 
         self._client.on_notification_message = self._on_notification
         self._client.on_data_message = self._on_data_message
+        self._client.on_raw_message = self._on_raw_message
         self._client.on_connection_status = self._on_connection_status
 
         try:
@@ -601,6 +618,37 @@ class SiedleFCMHandler:
         _LOGGER.debug("FCM notification received: %s", list(message.keys()) if isinstance(message, dict) else type(message).__name__)
         self._process_message(message)
 
+    def _on_raw_message(self, message, client_id: str):
+        """Handle an unencrypted push; Siedle sends them like to an Android app."""
+        self._last_activity = time.time()
+        self._save_received_ids()
+        data = {item.key: item.value for item in message.app_data}
+        _LOGGER.debug("FCM push received: type=%s, fields=%s", data.get("type"), sorted(data))
+        # Google keeps pushes while we are offline and delivers them later
+        age = time.time() - message.sent / 1000 if message.sent else 0
+        if age > FCM_MAX_AGE:
+            _LOGGER.debug("Ignoring a push sent %d s ago", age)
+            return
+        self._process_message({"payload": {"data": data}}, max(age, 0))
+
+    def _load_received_ids(self) -> list:
+        """IDs of the pushes received so far; the next login acknowledges them."""
+        try:
+            with open(self._received_ids_file, "r") as f:
+                ids = json.load(f)
+            return ids if isinstance(ids, list) else []
+        except (OSError, ValueError):
+            return []
+
+    def _save_received_ids(self) -> None:
+        ids = self._client.persistent_ids
+        del ids[:-FCM_KEEP_IDS]
+        try:
+            with open(self._received_ids_file, "w") as f:
+                json.dump(ids, f)
+        except OSError as err:
+            _LOGGER.warning("Could not store the received push IDs: %s", err)
+
     def _on_data_message(self, data: bytes, client_id: str):
         """Handle FCM data message."""
         self._last_activity = time.time()
@@ -611,7 +659,7 @@ class SiedleFCMHandler:
         except Exception as e:
             _LOGGER.warning(f"Failed to parse FCM data: {e}")
     
-    def _process_message(self, message: dict):
+    def _process_message(self, message: dict, age: float = 0):
         """Process incoming FCM message and fire events."""
         try:
             payload = message.get("payload", {})
@@ -635,7 +683,7 @@ class SiedleFCMHandler:
             
             if msg_type == "CALL":
                 # Deduplicate rapid-fire notifications
-                if call_id == self._last_call_id:
+                if call_id and call_id == self._last_call_id:
                     _LOGGER.debug(f"Duplicate CALL notification ignored: {call_id}")
                     return
                 
@@ -644,23 +692,26 @@ class SiedleFCMHandler:
                 
                 _LOGGER.info("DOORBELL RING DETECTED! Call ID: %s", call_id)
                 
-                # Fire doorbell event
-                self._fire_event("doorbell", {
+                doorbell = {
                     "call_id": call_id,
                     "callee": callee,
                     "timestamp": timestamp,
                     "type": "CALL",
-                })
-                
-                # Also fire generic event
-                self._fire_event("event", {
+                }
+                generic = {
                     "type": "fcm",
                     "event_type": "doorbell",
                     "call_id": call_id,
                     "callee": callee,
                     "timestamp": timestamp,
                     "raw": data,
-                })
+                }
+
+                def fire():
+                    self._fire_event("doorbell", doorbell)
+                    self._fire_event("event", generic)
+
+                self._hass.loop.call_soon_threadsafe(self._on_ring, fire, age)
                 
             elif msg_type == "CANCEL_CALL":
                 _LOGGER.info(f"Call ended: {call_id}")
