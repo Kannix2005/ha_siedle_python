@@ -28,6 +28,7 @@ class ApiVideoTest(unittest.TestCase):
     def setUp(self):
         self.s = api.Siedle.__new__(api.Siedle)
         self.s._client = mock.MagicMock()
+        self.s._token = None
         self.s._contacts = [
             {"id": "p1", "type": "PHONE", "camera": {"id": "phonecam"}},
             {"id": "d1", "type": "DOOR", "camera": None},
@@ -62,6 +63,12 @@ class ApiVideoTest(unittest.TestCase):
         self.s._client.get.assert_not_called()
         self.s.get_video_image("https://video.siedle.com/x")
         self.s._client.get.assert_called_once()
+
+    def test_an_expired_token_is_refreshed_under_the_lock(self):
+        with mock.patch.object(self.s, "_ensure_fresh_token") as fresh:
+            self.s.get_video_image(STREAM["videoSourceUrl"])
+            self.s.stop_video_stream("s1")
+        self.assertEqual(fresh.call_count, 2)
 
     def test_stop_deletes_the_stream(self):
         self.s.stop_video_stream("s1")

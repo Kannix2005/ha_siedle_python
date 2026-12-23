@@ -64,10 +64,7 @@ DEFAULT_DTMF_DOOR_CODE = "#"
 DEFAULT_DTMF_LIGHT_CODE = "*"
 
 # ==================== Announcement / Bitte-warten (F7) ====================
-CONF_ANNOUNCEMENT_ENABLED = "announcement_enabled"
-CONF_ANNOUNCEMENT_FILE = "announcement_file"  # Pfad zu WAV-Datei
 
-DEFAULT_ANNOUNCEMENT_FILE = ""  # Leer = integrierter Signalton
 
 # ==================== Recording Configuration ====================
 CONF_RECORDING_ENABLED = "recording_enabled"

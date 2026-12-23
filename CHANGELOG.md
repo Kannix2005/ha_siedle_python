@@ -5,6 +5,46 @@ Alle wichtigen Änderungen an diesem Projekt werden hier dokumentiert.
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [3.3.0b3] - 2026-12-23
+
+Vorabversion zum Testen. Mit einer echten Türkamera ist sie noch nicht erprobt.
+
+### Geändert
+- Enthält alle Änderungen aus 3.2.7 und 3.2.8, darunter das Klingeln per FCM-Push und die Neuanmeldung. Benötigt Home Assistant 2025.3 oder neuer.
+
+## [3.2.8] - 2026-12-23
+
+### Behoben
+- **Klingeln per FCM-Push wurde nie gemeldet.** Die Pushes kamen an, wurden aber wegen ihres Formats still verworfen, während der Status „verbunden" zeigte. Ohne SIP blieb das Klingeln dadurch ganz aus.
+- Ein Klingeln, das per Push und per SIP ankommt, zählt einmal. Ist SIP verbunden, meldet es der SIP-Ruf; der Push springt ein, wenn binnen 5 Sekunden kein Ruf folgt.
+- Pushes, die älter als 60 Sekunden sind, lösen kein Klingeln aus. Bereits empfangene werden bei Google bestätigt und nicht nach jedem Neustart erneut zugestellt.
+- Beim Herunterfahren von Home Assistant werden SIP und FCM getrennt. Ein Klingeln in dieser Zeit führte zu Fehlern im Log und einem hängenden Ruf.
+
+## [3.2.7] - 2026-12-23
+
+### Hinzugefügt
+- **Neuanmeldung ohne Löschen des Eintrags.** Lehnt Siedle die gespeicherten Zugangsdaten ab, bietet Home Assistant jetzt an, einen neuen QR-Code zu scannen. Entitäten und Optionen bleiben erhalten.
+
+### Geändert
+- **Benötigt Home Assistant 2025.3 oder neuer.** Ältere Versionen liefern ein `paho-mqtt`, mit dem sich die Integration nicht installieren lässt.
+- **Bei mehreren Türstationen öffnet die Telefontaste die Tür, von der der Anruf kam**, bisher immer die erste. Lässt sich der Anruf keiner Tür zuordnen, wird keine geöffnet.
+- Bei Aufnahme mit Weiterleitung endet nach der Aufnahmedauer nur noch die Aufnahme. Bisher wurde auch das Gespräch beendet.
+- Nimmt niemand ab, beantwortet die Integration den Ruf bei Siedle mit 480, statt ihn offen zu lassen.
+
+### Entfernt
+- Die Option „Bitte-warten-Ansage". Sie hatte nie eine Wirkung: Die Tür wird erst verbunden, wenn jemand abhebt.
+
+### Behoben
+- **Ist das erste Weiterleitungsziel besetzt oder lehnt es ab, klingelt jetzt das nächste.** Bisher geschah das nur bei Zeitüberschreitung.
+- **Die FRITZ!Box-Anwahl konnte nicht funktionieren**, weil sie Basic statt der verlangten Digest-Anmeldung benutzte. Das Passwort wurde dabei kaum geschützt übertragen.
+- **Geleerte Optionen** wie Zielnummer oder SIP-Passwort sprangen auf den alten Wert zurück.
+- Nach einem Neustart wurde das Token von der Einrichtung statt des zuletzt erneuerten benutzt, und gleichzeitige Anfragen erneuerten es mehrfach.
+- Telefontasten: Gleiche Ziffern kurz hintereinander zählten nur einmal, mehrstellige Codes wirkten erst nach 3 Sekunden und gingen beim Auflegen verloren, und während des Türöffnens stockte der Ton.
+- `siedle.call_door`: Auflegen während des Klingelns beendet den Ruf jetzt auch an der Tür. Mit Weiterleitung kam kein Ton von der Tür, und ein wiederholtes 200 OK ließ das Telefon doppelt klingeln.
+- „Letzte Aufnahme" und Anruf-Historie kennen jetzt auch Aufnahmen weitergeleiteter Anrufe; `dtmf_door_opened` in der Historie wird gesetzt, wenn die Tür noch während des Gesprächs öffnet.
+- Das Event `siedle_dtmf_action` wird nur noch ausgelöst, wenn die Aktion gelungen ist.
+- Das Optionsmenü und die Wochentage erscheinen in der eingestellten Sprache.
+
 ## [3.3.0b2] - 2026-12-23
 
 Vorabversion zum Testen. Mit einer echten Türkamera ist sie noch nicht erprobt.

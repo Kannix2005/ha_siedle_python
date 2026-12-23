@@ -4,7 +4,7 @@
 [![GitHub Release](https://img.shields.io/github/release/Kannix2005/ha_siedle_python.svg)](https://github.com/Kannix2005/ha_siedle_python/releases)
 [![GitHub License](https://img.shields.io/github/license/Kannix2005/ha_siedle_python.svg)](LICENSE)
 
-🇩🇪 Deutsche Version | **[🇬🇧 English Version](README_EN.md)**
+🇩🇪 Deutsche Version | **[🇬🇧 English Version](README.md)**
 
 Eine vollständige Home Assistant Integration für **Siedle IQ Türstationen (SUS2)** — vollständig reverse-engineered aus der offiziellen Siedle App.
 
@@ -20,11 +20,9 @@ Eine vollständige Home Assistant Integration für **Siedle IQ Türstationen (SU
 - 📞 **Mehrere Weiterleitungsziele** — Kommaseparierte Nummern, wird sequentiell durchprobiert (F2)
 - 📊 **Anruf-Historie** — Sensor mit den letzten X Anrufen inkl. Zeitstempel, Anrufer, Dauer (F4)
 - 🕐 **Zeitgesteuerte Weiterleitung** — Weiterleitung nur zu bestimmten Uhrzeiten/Wochentagen (F6)
-- 🔈 **Bitte-Warten-Ansage** — WAV-Datei oder Signalton abspielen während Verbindungsaufbau (F7)
 - 🔢 **DTMF Türöffner** — Tür per Telefon-Tastendruck (z.B. #) während Gespräch öffnen (F8)
 - 🎵 **Media Source** — Aufnahmen direkt in HA Media Browser abspielen (F9)
 - 🔍 **Diagnostics** — Vollständiger Systemstatus für Fehlersuche (F10)
-- 🔘 **Mehrere Klingeltaster** — Unterscheidung verschiedener Türstations-Klingelknöpfe (F12)
 - 📡 **Fritz!Box Click-to-Dial** — DECT-Telefone über FRITZ!Box klingeln lassen per TR-064 (F13)
 - 📷 **Kamera-Entity** — Experimentell: Bilder der Türkamera über die Siedle-Cloud, noch nicht mit echter Hardware getestet
 - ❌ **Auflegen-Button** — Beende aktive Anrufe direkt aus Home Assistant
@@ -36,7 +34,7 @@ Eine vollständige Home Assistant Integration für **Siedle IQ Türstationen (SU
 ## Voraussetzungen
 
 - Ein **Siedle IQ System (SUS2)** mit eingerichteter Siedle App
-- Home Assistant (empfohlen: aktuelle Version)
+- Home Assistant 2025.3 oder neuer
 - **Netzwerk-Voraussetzungen für Audio-Aufnahme:**
   - Dein Home Assistant muss über das Internet erreichbar sein (Port-Forwarding für den RTP-Port, Standard ~45000-65000)
   - Oder: Dein Router muss 1:1 NAT / Full-Cone NAT unterstützen (OPNSense, pfSense)
@@ -83,13 +81,7 @@ Oder manuell in HACS:
 4. Scanne den QR-Code von der Siedle App (mit dem zweiten Gerät oder der Webcam)
 5. Die Daten werden automatisch an HA übermittelt
 
-### Schritt 3: Endpoint aktivieren
-
-1. Nachdem die QR-Daten übertragen wurden, fordert HA dich auf: **"Drücke jetzt die Türklingel"**
-2. Drücke die physische Klingel an der Türstation
-3. Die Integration erkennt den Push und aktiviert den Endpoint beim Siedle-Server
-
-### Schritt 4: Optionen konfigurieren
+### Schritt 3: Optionen konfigurieren
 
 Nach erfolgreicher Einrichtung kannst du in den Integrations-Optionen folgendes aktivieren:
 - **Aufzeichnung**: Zeichnet das Türgespräch als WAV auf, Größe der Anruf-Historie
@@ -98,7 +90,7 @@ Nach erfolgreicher Einrichtung kannst du in den Integrations-Optionen folgendes 
 - **Anrufweiterleitung**: Türklingel an externes SIP-Telefon mit bidirektionalem Audio (Ziele, Timeout, Auto-Answer)
 - **Zeitsteuerung Weiterleitung**: Weiterleitung nur zu bestimmten Uhrzeiten/Wochentagen
 - **DTMF Türöffner**: Tür öffnen / Licht schalten per Tastendruck während des Gesprächs
-- **Bitte-warten-Ansage** und **FRITZ!Box Integration**
+- **FRITZ!Box Integration**
 
 
 ## Entitäten
@@ -156,7 +148,7 @@ Alle Entitäten gehören zu einem Gerät mit dem Namen `Siedle <erste 8 Zeichen 
 
 > ⚠️ **Hinweis:** Die Aufnahme von Gesprächen an der Tür kann rechtlich problematisch sein. Bitte stelle sicher, dass du die lokalen Datenschutzgesetze einhältst (z.B. DSGVO, Bundesdatenschutzgesetz).
 
-Bei aktivierter Aufnahme wird der Anruf automatisch angenommen (Auto-Answer), die Audio-Daten werden per SRTP empfangen, entschlüsselt und als WAV-Datei gespeichert. Nach Ablauf der Aufnahmedauer wird der Anruf automatisch beendet (Auto-Hangup).
+Bei aktivierter Aufnahme wird der Anruf automatisch angenommen (Auto-Answer), die Audio-Daten werden per SRTP empfangen, entschlüsselt und als WAV-Datei gespeichert. Nach Ablauf der Aufnahmedauer wird der Anruf automatisch beendet (Auto-Hangup). Hat ein Telefon den weitergeleiteten Anruf angenommen, endet nur die Aufnahme, das Gespräch läuft weiter.
 
 ### Allgemein / FCM Push-Benachrichtigungen
 
@@ -167,7 +159,7 @@ Bei aktivierter Aufnahme wird der Anruf automatisch angenommen (Auto-Answer), di
 | MQTT | An | MQTT-Verbindung für den Gerätestatus |
 | SIP | An | SIP-Registrierung für Klingelerkennung und Anrufverarbeitung (ohne sie gibt es keine Anrufstatus-/Auflegen-Entitäten und keine Weiterleitung) |
 
-FCM ist die **primäre und zuverlässigste Methode** zur Klingelerkennung. Die Integration emuliert ein Android-Gerät und empfängt Firebase Cloud Messages direkt.
+Die Integration emuliert ein Android-Gerät und empfängt die Klingel-Pushes (Firebase Cloud Messages) direkt. Ein Klingeln zählt einmal: Ist SIP verbunden, meldet es der SIP-Ruf, und der Push springt nur ein, wenn binnen 5 Sekunden kein Ruf folgt. Ohne SIP meldet der Push das Klingeln sofort.
 
 > ⚠️ **Hinweis zu Push-Limits:** Die Siedle-Server senden bei mehrmaligem Klingeln innerhalb von **10 Minuten nur eine einzige Push-Nachricht**. Dies ist eine Limitierung des Siedle-Systems, nicht der Integration. Die Integration erkennt alle Klingelvorgänge über SIP INVITE — nur die FCM-Push-Benachrichtigung wird gedrosselt.
 
@@ -190,7 +182,7 @@ Ein- und ausgeschaltet wird die Weiterleitung über den Schalter **Weiterleitung
 
 | Option | Standard | Beschreibung |
 |--------|----------|--------------|
-| Zielrufnummer | — | z.B. `**9` (FritzBox Rundruf); mehrere Ziele kommasepariert (z.B. `**620,**621`), werden nacheinander versucht |
+| Zielrufnummer | — | z.B. `**9` (FritzBox Rundruf); mehrere Ziele kommasepariert (z.B. `**620,**621`), werden nacheinander versucht (bei Zeitüberschreitung, besetzt oder Ablehnung) |
 | Erlaubte Anrufernummer | — | Filter für Anrufe **vom** externen SIP-Server **zur** Tür: Ein eingehender Anruf wird nur angenommen, wenn diese Nummer in seinem From-Header vorkommt, sonst wird er mit `403` abgewiesen. Leer = jeder Anrufer wird angenommen. Es wird keine Rufnummer gesendet. |
 | Timeout | 30 Sek. | Klingeldauer pro Ziel, bevor das nächste versucht wird (5–120 Sek.) |
 | Auto-Answer | Aus | Türstation automatisch annehmen |
@@ -213,16 +205,7 @@ Ein- und ausgeschaltet wird die Weiterleitung über den Schalter **Weiterleitung
 | Türcode | `#` | Code, der die Tür öffnet (einzelne Taste oder Folge, z.B. `1234#`) |
 | Lichtcode | `*` | Code, der das Türlicht schaltet (z.B. `*` oder `56*`) |
 
-Tastendrücke werden sowohl als RFC-4733-Telefonereignisse im RTP-Strom als auch als SIP INFO (`application/dtmf-relay`, `application/dtmf`) erkannt — Letzteres nutzt die FRITZ!Box. Meldet der Server eine Taste auf beiden Wegen, zählt sie einmal. Mehrstellige Codes werden nach 3 Sekunden Eingabepause ausgewertet; die eingegebene Folge muss mit dem Code enden. Jede ausgeführte Aktion löst das Event `siedle_dtmf_action` aus.
-
-### Bitte-warten-Ansage
-
-| Option | Standard | Beschreibung |
-|--------|----------|--------------|
-| Aktiviert | Aus | "Bitte warten"-Ansage abspielen |
-| WAV-Datei | leer | Pfad zu einer WAV-Datei (8 kHz, 16 Bit, mono); leer = integrierter Signalton |
-
-> ℹ️ Die Option wird gespeichert, der aktuelle Code spielt die Ansage aber noch nicht ab (keine Stelle ruft die Wiedergabefunktion auf).
+Tastendrücke werden sowohl als RFC-4733-Telefonereignisse im RTP-Strom als auch als SIP INFO (`application/dtmf-relay`, `application/dtmf`) erkannt — Letzteres nutzt die FRITZ!Box. Meldet der Server eine Taste auf beiden Wegen, zählt sie einmal. Geöffnet wird die Türstation, von der der Anruf kam; bei mehreren Türstationen ohne Zuordnung wird nichts geöffnet. Mehrstellige Codes wirken mit der letzten Taste; nur ein Code, der im anderen enthalten ist, wartet auf 3 Sekunden Eingabepause. Jede ausgeführte Aktion löst das Event `siedle_dtmf_action` aus.
 
 ### FRITZ!Box Integration
 
@@ -374,7 +357,7 @@ Die SIP-Verbindung ist das Herzstück der Anruf- und Aufnahmefunktion:
 3. **Annahme:** Die Integration antwortet mit `100 Trying`, dann `200 OK` mit SDP
 4. **Audio:** SRTP-verschlüsselte Audio-Daten (PCMA/G.711a, 8kHz) werden empfangen
 5. **Aufnahme:** Die SRTP-Pakete werden entschlüsselt und als WAV-Datei gespeichert
-6. **Beenden:** Nach Ablauf der Aufnahmedauer wird automatisch ein SIP BYE gesendet
+6. **Beenden:** Nach Ablauf der Aufnahmedauer wird automatisch ein SIP BYE gesendet (nicht, solange ein Telefon verbunden ist)
 
 #### NAT-Traversal
 

@@ -235,6 +235,7 @@ class ForwardingTest(unittest.TestCase):
 
     def test_timeout_fallback_cancels_before_answering_locally(self):
         self.mgr.auto_answer = True
+        self.mgr._siedle_call.invite_data = b"INVITE"  # a doorbell call
         self.mgr._answer_siedle_call = mock.MagicMock()
         invite = self.sent[0]
         n = len(self.sent)

@@ -7,7 +7,7 @@ import re
 from datetime import timedelta
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import Platform
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -60,10 +60,6 @@ from .const import (
     DEFAULT_FORWARD_SCHEDULE_START,
     DEFAULT_FORWARD_SCHEDULE_END,
     DEFAULT_FORWARD_SCHEDULE_DAYS,
-    # F7: Announcement
-    CONF_ANNOUNCEMENT_ENABLED,
-    CONF_ANNOUNCEMENT_FILE,
-    DEFAULT_ANNOUNCEMENT_FILE,
     # F8: DTMF
     CONF_DTMF_ENABLED,
     CONF_DTMF_DOOR_CODE,
@@ -86,6 +82,7 @@ from .const import (
 )
 from .siedle_api import Siedle
 from .fcm_handler import SiedleFCMHandler
+from .ringing import RingMerger
 from .recordings import (
     LEGACY_RECORDING_PATH,
     RECORDING_URL,
@@ -275,6 +272,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
         "fritzbox_dialer": None,
     }
 
+    def _sip_registered() -> bool:
+        manager = hass.data.get(DOMAIN, {}).get(entry.entry_id, {}).get("sip_manager")
+        return bool(manager and manager._siedle_conn and manager._siedle_conn.registered)
+
+    ring_merger = RingMerger(hass.loop, _sip_registered)
+    entry.async_on_unload(ring_merger.close)
+    hass.data[DOMAIN][entry.entry_id]["ring_merger"] = ring_merger
+
     # ============== Setup SIP Call Manager ==============
     sip_manager = None
     rtp_bridge = None
@@ -357,9 +362,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                     forward_schedule_start=entry.options.get(CONF_FORWARD_SCHEDULE_START, DEFAULT_FORWARD_SCHEDULE_START),
                     forward_schedule_end=entry.options.get(CONF_FORWARD_SCHEDULE_END, DEFAULT_FORWARD_SCHEDULE_END),
                     forward_schedule_days=entry.options.get(CONF_FORWARD_SCHEDULE_DAYS, DEFAULT_FORWARD_SCHEDULE_DAYS),
-                    # F7: Announcement
-                    announcement_enabled=entry.options.get(CONF_ANNOUNCEMENT_ENABLED, False),
-                    announcement_file=entry.options.get(CONF_ANNOUNCEMENT_FILE, DEFAULT_ANNOUNCEMENT_FILE),
                     # F8: DTMF
                     dtmf_enabled=entry.options.get(CONF_DTMF_ENABLED, False),
                     dtmf_door_code=entry.options.get(CONF_DTMF_DOOR_CODE, DEFAULT_DTMF_DOOR_CODE),
@@ -381,7 +383,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                 
                 # Set callbacks
                 sip_manager.set_on_doorbell(
-                    lambda data: _sip_doorbell_callback(hass, entry, data, sip_manager, rtp_bridge)
+                    lambda data: _sip_doorbell_callback(hass, entry, data, ring_merger)
                 )
                 sip_manager.set_on_call_state_change(
                     lambda state, data: _sip_state_callback(hass, entry, state, data)
@@ -482,6 +484,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                         # back, and a stale copy makes re-registration fail with
                         # 401 invalid_token.
                         token_provider=lambda: (siedle._token or {}).get("access_token"),
+                        on_ring=ring_merger.push,
                     )
                     
                     # Store before the first await: async_start() takes seconds,
@@ -524,6 +527,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
 
     # Reload integration when options change (e.g. SIP/FCM settings)
     entry.async_on_unload(entry.add_update_listener(_async_reload_on_options_change))
+
+    async def _stop_connections(_event) -> None:
+        """Take no more calls or pushes while Home Assistant shuts down."""
+        data = hass.data.get(DOMAIN, {}).get(entry.entry_id, {})
+        if data.get("sip_manager"):
+            await hass.async_add_executor_job(data["sip_manager"].stop)
+        if data.get("fcm_handler"):
+            await data["fcm_handler"].async_shutdown()
+
+    entry.async_on_unload(
+        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _stop_connections)
+    )
 
     return True
 
@@ -597,6 +612,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     files_to_remove.append(hass.config.path(f".siedle_fcm_{entry_id}.json"))
     # FCM credentials (new location in .storage/)
     files_to_remove.append(hass.config.path(".storage", f"siedle_fcm_{entry_id}.json"))
+    files_to_remove.append(hass.config.path(".storage", f"siedle_fcm_received_{entry_id}.json"))
 
     # Token cache (old location in config root)
     files_to_remove.append(hass.config.path(f".siedle_token_{entry_id}.json"))
@@ -673,21 +689,22 @@ def _sip_callback(hass: HomeAssistant, entry: ConfigEntry, event_type: str, data
     )
     
     # Fire specific doorbell event (thread-safe)
-    if event_type == "doorbell":
+    ring_merger = hass.data.get(DOMAIN, {}).get(entry.entry_id, {}).get("ring_merger")
+    if event_type == "doorbell" and ring_merger:
+        event_data = {
+            "source": "sip",
+            "from": data.get("from", ""),
+            "call_id": data.get("call_id", ""),
+            "entry_id": entry.entry_id,
+        }
         hass.loop.call_soon_threadsafe(
-            hass.bus.async_fire,
-            f"{DOMAIN}_doorbell",
-            {
-                "source": "sip",
-                "from": data.get("from", ""),
-                "call_id": data.get("call_id", ""),
-                "entry_id": entry.entry_id,
-            },
+            ring_merger.sip,
+            lambda: hass.bus.async_fire(f"{DOMAIN}_doorbell", event_data),
         )
 
 
-def _sip_doorbell_callback(hass: HomeAssistant, entry: ConfigEntry, data: dict, 
-                           sip_manager, rtp_bridge):
+def _sip_doorbell_callback(hass: HomeAssistant, entry: ConfigEntry, data: dict,
+                           ring_merger: RingMerger):
     """
     Handle doorbell events from new SIP Call Manager.
     This callback is called when an INVITE is received from Siedle (doorbell ring).
@@ -707,19 +724,19 @@ def _sip_doorbell_callback(hass: HomeAssistant, entry: ConfigEntry, data: dict,
             fritzbox_dialer.dial_and_hangup(ring_duration=30), hass.loop
         )
     
-    # Fire HA event (thread-safe)
+    event_data = {
+        "source": "sip",
+        "from": data.get("from", ""),
+        "call_id": data.get("call_id", ""),
+        "caller_id": data.get("caller_id", ""),
+        "caller_host": data.get("caller_host", ""),
+        "button": data.get("button_name", "default"),
+        "entry_id": entry.entry_id,
+    }
+    # Fire HA event, unless a push already reported this ring (thread-safe)
     hass.loop.call_soon_threadsafe(
-        hass.bus.async_fire,
-        f"{DOMAIN}_doorbell",
-        {
-            "source": "sip",
-            "from": data.get("from", ""),
-            "call_id": data.get("call_id", ""),
-            "caller_id": data.get("caller_id", ""),
-            "caller_host": data.get("caller_host", ""),
-            "button": data.get("button_name", "default"),
-            "entry_id": entry.entry_id,
-        },
+        ring_merger.sip,
+        lambda: hass.bus.async_fire(f"{DOMAIN}_doorbell", event_data),
     )
     
     # Recording is now handled automatically by SIP Manager when call is answered
@@ -798,7 +815,8 @@ async def async_setup_services(hass: HomeAssistant, siedle: Siedle):
     async def handle_open_door(call):
         """Handle open door service call."""
         contact_id = call.data.get(ATTR_CONTACT_ID)
-        api = _resolve_api(hass, contact_id)
+        # May load the contacts over the network
+        api = await hass.async_add_executor_job(_resolve_api, hass, contact_id)
         try:
             await hass.async_add_executor_job(api.openDoor, contact_id)
         except Exception as err:
@@ -807,7 +825,8 @@ async def async_setup_services(hass: HomeAssistant, siedle: Siedle):
     async def handle_toggle_light(call):
         """Handle toggle light service call."""
         contact_id = call.data.get(ATTR_CONTACT_ID)
-        api = _resolve_api(hass, contact_id)
+        # May load the contacts over the network
+        api = await hass.async_add_executor_job(_resolve_api, hass, contact_id)
         try:
             await hass.async_add_executor_job(api.turnOnLight, contact_id)
         except Exception as err:
@@ -825,7 +844,8 @@ async def async_setup_services(hass: HomeAssistant, siedle: Siedle):
     async def handle_call_door(call):
         """Call the door station without a preceding doorbell press."""
         contact_id = call.data.get(ATTR_CONTACT_ID)
-        api = _resolve_api(hass, contact_id)
+        # May load the contacts over the network
+        api = await hass.async_add_executor_job(_resolve_api, hass, contact_id)
 
         if not await hass.async_add_executor_job(api.door_direct_call_allowed):
             raise HomeAssistantError(

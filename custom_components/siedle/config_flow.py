@@ -1,5 +1,6 @@
 """Config flow for Siedle integration."""
 import logging
+import os
 import secrets
 import voluptuous as vol
 import json
@@ -10,6 +11,7 @@ from homeassistant.helpers import selector
 
 from .const import (
     DOMAIN,
+    SIEDLE_DATA_DIR,
     CONF_EXT_SIP_ENABLED,
     CONF_EXT_SIP_HOST,
     CONF_EXT_SIP_PORT,
@@ -44,10 +46,6 @@ from .const import (
     DEFAULT_FORWARD_SCHEDULE_START,
     DEFAULT_FORWARD_SCHEDULE_END,
     DEFAULT_FORWARD_SCHEDULE_DAYS,
-    # F7: Announcement
-    CONF_ANNOUNCEMENT_ENABLED,
-    CONF_ANNOUNCEMENT_FILE,
-    DEFAULT_ANNOUNCEMENT_FILE,
     # F8: DTMF
     CONF_DTMF_ENABLED,
     CONF_DTMF_DOOR_CODE,
@@ -79,6 +77,33 @@ class SiedleFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     def __init__(self):
         """Initialize the config flow."""
         self._setup_data = None
+
+    async def async_step_reauth(self, entry_data):
+        """Siedle rejected the stored credentials."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(self, user_input=None):
+        """Explain that a new QR code is needed, then scan it."""
+        if user_input is None:
+            return self.async_show_form(step_id="reauth_confirm")
+        return await self.async_step_user()
+
+    async def _async_finish_reauth(self, endpoint_id, data):
+        """Store the new credentials in the existing entry."""
+        entry = self.hass.config_entries.async_get_entry(self.context["entry_id"])
+        token_file = self.hass.config.path(SIEDLE_DATA_DIR, f"token_{entry.entry_id}.json")
+
+        def remove_old_token():
+            if os.path.exists(token_file):
+                os.remove(token_file)
+
+        # The file takes precedence over the entry
+        await self.hass.async_add_executor_job(remove_old_token)
+        self.hass.config_entries.async_update_entry(entry, unique_id=endpoint_id, data=data)
+        # A loaded entry reloads itself through its update listener
+        if not entry.update_listeners:
+            self.hass.config_entries.async_schedule_reload(entry.entry_id)
+        return self.async_abort(reason="reauth_successful")
 
     async def async_step_user(self, user_input=None):
         """Handle the initial step - redirect to external QR scanner."""
@@ -164,18 +189,21 @@ class SiedleFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                     return self.async_abort(reason="cannot_connect")
                 
                 _LOGGER.info("Successfully created entry for endpoint %s", siedle._endpoint_id)
+                data = {
+                    "setup_info": setup_info,
+                    "endpoint_id": siedle._endpoint_id,
+                    "token": siedle._token,  # Save token for reuse
+                    "setup_data": siedle._setupData,  # Save encrypted setupData
+                    "shared_secret": siedle._sharedSecret.hex() if siedle._sharedSecret else None,  # Save DECRYPTED secret!
+                    "transfer_secret": siedle._transferSecret if hasattr(siedle, '_transferSecret') else None,  # Save for endpoint activation
+                }
+                if self.context.get("source") == config_entries.SOURCE_REAUTH:
+                    return await self._async_finish_reauth(siedle._endpoint_id, data)
                 await self.async_set_unique_id(siedle._endpoint_id)
                 self._abort_if_unique_id_configured()
                 return self.async_create_entry(
                     title=f"Siedle {siedle._endpoint_id[:8]}",
-                    data={
-                        "setup_info": setup_info,
-                        "endpoint_id": siedle._endpoint_id,
-                        "token": siedle._token,  # Save token for reuse
-                        "setup_data": siedle._setupData,  # Save encrypted setupData
-                        "shared_secret": siedle._sharedSecret.hex() if siedle._sharedSecret else None,  # Save DECRYPTED secret!
-                        "transfer_secret": siedle._transferSecret if hasattr(siedle, '_transferSecret') else None,  # Save for endpoint activation
-                    },
+                    data=data,
                 )
             except KeyError as err:
                 _LOGGER.error("Siedle API response missing field: %s", err)
@@ -206,20 +234,34 @@ class SiedleFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
 class SiedleOptionsFlowHandler(config_entries.OptionsFlow):
     """Handle Siedle options."""
 
+    def _clearable(self, key):
+        """Text field that can be emptied.
+
+        The frontend leaves out an emptied field; with default= the old value
+        came back. See _save() for the other half.
+        """
+        return vol.Optional(
+            key, description={"suggested_value": self.config_entry.options.get(key, "")}
+        )
+
+    def _save(self, user_input, clearable):
+        """Merge a form into the options; a missing clearable field was emptied."""
+        new_options = {**self.config_entry.options, **dict.fromkeys(clearable, ""), **user_input}
+        return self.async_create_entry(title="", data=new_options)
+
     async def async_step_init(self, user_input=None):
         """Manage the options - main menu."""
         return self.async_show_menu(
             step_id="init",
-            menu_options={
-                "general": "Allgemeine Einstellungen",
-                "external_sip": "Externer SIP Server",
-                "call_forwarding": "Anrufweiterleitung",
-                "forward_schedule": "Zeitsteuerung Weiterleitung",
-                "dtmf_settings": "DTMF Türöffner",
-                "announcement": "Bitte-warten Ansage",
-                "recording": "Aufzeichnung",
-                "fritzbox": "FritzBox Integration",
-            },
+            menu_options=[
+                "general",
+                "external_sip",
+                "call_forwarding",
+                "forward_schedule",
+                "dtmf_settings",
+                "recording",
+                "fritzbox",
+            ],
         )
 
     async def async_step_general(self, user_input=None):
@@ -239,7 +281,10 @@ class SiedleOptionsFlowHandler(config_entries.OptionsFlow):
                     ): bool,
                     vol.Optional(
                         CONF_FCM_DEVICE_NAME,
-                        default=self.config_entry.options.get(CONF_FCM_DEVICE_NAME, DEFAULT_FCM_DEVICE_NAME),
+                        default=self.config_entry.options.get(
+                            CONF_FCM_DEVICE_NAME,
+                            self.hass.config.location_name or DEFAULT_FCM_DEVICE_NAME,
+                        ),
                     ): str,
                     vol.Optional(
                         "enable_mqtt",
@@ -259,8 +304,7 @@ class SiedleOptionsFlowHandler(config_entries.OptionsFlow):
     async def async_step_external_sip(self, user_input=None):
         """External SIP server settings."""
         if user_input is not None:
-            new_options = {**self.config_entry.options, **user_input}
-            return self.async_create_entry(title="", data=new_options)
+            return self._save(user_input, (CONF_EXT_SIP_HOST, CONF_EXT_SIP_USERNAME, CONF_EXT_SIP_PASSWORD))
 
         return self.async_show_form(
             step_id="external_sip",
@@ -270,22 +314,13 @@ class SiedleOptionsFlowHandler(config_entries.OptionsFlow):
                         CONF_EXT_SIP_ENABLED,
                         default=self.config_entry.options.get(CONF_EXT_SIP_ENABLED, False),
                     ): bool,
-                    vol.Optional(
-                        CONF_EXT_SIP_HOST,
-                        default=self.config_entry.options.get(CONF_EXT_SIP_HOST, ""),
-                    ): str,
+                    self._clearable(CONF_EXT_SIP_HOST): str,
                     vol.Optional(
                         CONF_EXT_SIP_PORT,
                         default=self.config_entry.options.get(CONF_EXT_SIP_PORT, DEFAULT_EXT_SIP_PORT),
                     ): vol.All(vol.Coerce(int), vol.Range(min=1, max=65535)),
-                    vol.Optional(
-                        CONF_EXT_SIP_USERNAME,
-                        default=self.config_entry.options.get(CONF_EXT_SIP_USERNAME, ""),
-                    ): str,
-                    vol.Optional(
-                        CONF_EXT_SIP_PASSWORD,
-                        default=self.config_entry.options.get(CONF_EXT_SIP_PASSWORD, ""),
-                    ): str,
+                    self._clearable(CONF_EXT_SIP_USERNAME): str,
+                    self._clearable(CONF_EXT_SIP_PASSWORD): str,
                     vol.Optional(
                         CONF_EXT_SIP_TRANSPORT,
                         default=self.config_entry.options.get(CONF_EXT_SIP_TRANSPORT, DEFAULT_EXT_SIP_TRANSPORT),
@@ -305,21 +340,14 @@ class SiedleOptionsFlowHandler(config_entries.OptionsFlow):
     async def async_step_call_forwarding(self, user_input=None):
         """Call forwarding settings (incl. F1 timeout, F2 multi-target)."""
         if user_input is not None:
-            new_options = {**self.config_entry.options, **user_input}
-            return self.async_create_entry(title="", data=new_options)
+            return self._save(user_input, (CONF_FORWARD_TO_NUMBER, CONF_FORWARD_FROM_NUMBER))
 
         return self.async_show_form(
             step_id="call_forwarding",
             data_schema=vol.Schema(
                 {
-                    vol.Optional(
-                        CONF_FORWARD_TO_NUMBER,
-                        default=self.config_entry.options.get(CONF_FORWARD_TO_NUMBER, ""),
-                    ): str,
-                    vol.Optional(
-                        CONF_FORWARD_FROM_NUMBER,
-                        default=self.config_entry.options.get(CONF_FORWARD_FROM_NUMBER, ""),
-                    ): str,
+                    self._clearable(CONF_FORWARD_TO_NUMBER): str,
+                    self._clearable(CONF_FORWARD_FROM_NUMBER): str,
                     vol.Optional(
                         CONF_FORWARD_TIMEOUT,
                         default=self.config_entry.options.get(CONF_FORWARD_TIMEOUT, DEFAULT_FORWARD_TIMEOUT),
@@ -415,15 +443,8 @@ class SiedleOptionsFlowHandler(config_entries.OptionsFlow):
                         default=days_str,
                     ): selector.SelectSelector(
                         selector.SelectSelectorConfig(
-                            options=[
-                                selector.SelectOptionDict(value="0", label="Montag"),
-                                selector.SelectOptionDict(value="1", label="Dienstag"),
-                                selector.SelectOptionDict(value="2", label="Mittwoch"),
-                                selector.SelectOptionDict(value="3", label="Donnerstag"),
-                                selector.SelectOptionDict(value="4", label="Freitag"),
-                                selector.SelectOptionDict(value="5", label="Samstag"),
-                                selector.SelectOptionDict(value="6", label="Sonntag"),
-                            ],
+                            options=[str(day) for day in range(7)],  # 0 = Monday
+                            translation_key="weekday",
                             multiple=True,
                             mode=selector.SelectSelectorMode.LIST,
                         )
@@ -458,33 +479,10 @@ class SiedleOptionsFlowHandler(config_entries.OptionsFlow):
             ),
         )
 
-    async def async_step_announcement(self, user_input=None):
-        """Announcement / please-wait settings (F7)."""
-        if user_input is not None:
-            new_options = {**self.config_entry.options, **user_input}
-            return self.async_create_entry(title="", data=new_options)
-
-        return self.async_show_form(
-            step_id="announcement",
-            data_schema=vol.Schema(
-                {
-                    vol.Optional(
-                        CONF_ANNOUNCEMENT_ENABLED,
-                        default=self.config_entry.options.get(CONF_ANNOUNCEMENT_ENABLED, False),
-                    ): bool,
-                    vol.Optional(
-                        CONF_ANNOUNCEMENT_FILE,
-                        default=self.config_entry.options.get(CONF_ANNOUNCEMENT_FILE, DEFAULT_ANNOUNCEMENT_FILE),
-                    ): str,
-                }
-            ),
-        )
-
     async def async_step_fritzbox(self, user_input=None):
         """FritzBox click-to-dial settings (F13)."""
         if user_input is not None:
-            new_options = {**self.config_entry.options, **user_input}
-            return self.async_create_entry(title="", data=new_options)
+            return self._save(user_input, (CONF_FRITZBOX_PASSWORD, CONF_FRITZBOX_PHONE_NUMBER))
 
         return self.async_show_form(
             step_id="fritzbox",
@@ -502,14 +500,8 @@ class SiedleOptionsFlowHandler(config_entries.OptionsFlow):
                         CONF_FRITZBOX_USER,
                         default=self.config_entry.options.get(CONF_FRITZBOX_USER, DEFAULT_FRITZBOX_USER),
                     ): str,
-                    vol.Optional(
-                        CONF_FRITZBOX_PASSWORD,
-                        default=self.config_entry.options.get(CONF_FRITZBOX_PASSWORD, ""),
-                    ): str,
-                    vol.Optional(
-                        CONF_FRITZBOX_PHONE_NUMBER,
-                        default=self.config_entry.options.get(CONF_FRITZBOX_PHONE_NUMBER, ""),
-                    ): str,
+                    self._clearable(CONF_FRITZBOX_PASSWORD): str,
+                    self._clearable(CONF_FRITZBOX_PHONE_NUMBER): str,
                 }
             ),
         )

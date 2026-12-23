@@ -46,6 +46,7 @@ class ApiErrorTest(unittest.TestCase):
     def setUp(self):
         self.s = api.Siedle.__new__(api.Siedle)
         self.s._client = mock.MagicMock()
+        self.s._token = None
 
     def test_http_error_is_raised_for_every_verb(self):
         for verb, call in (("get", lambda: self.s._get("/x")),

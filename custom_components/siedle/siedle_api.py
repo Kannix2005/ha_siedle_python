@@ -102,13 +102,16 @@ class Siedle:
             _LOGGER.error("You need to supply a token or a cached token file or setupInfo")
         else:
             if setupInfo is None:
-                if (
-                    self._token_cache_file is not None
-                    and self._token is None
-                    and os.path.exists(self._token_cache_file)
-                ):
-                    with open(self._token_cache_file, "r") as f:
-                        self._token = json.load(f)
+                # The file is written on every refresh, the token passed in
+                # dates from the setup.
+                if self._token_cache_file is not None and os.path.exists(self._token_cache_file):
+                    try:
+                        with open(self._token_cache_file, "r") as f:
+                            cached = json.load(f)
+                        if cached.get("refresh_token"):
+                            self._token = cached
+                    except (OSError, ValueError, AttributeError) as err:
+                        _LOGGER.warning("Ignoring unreadable token file: %s", type(err).__name__)
 
                 if self._token is not None:
                     # force token refresh
@@ -338,6 +341,26 @@ class Siedle:
                 token_updater=self._tokenSaver,
             )
 
+    def _ensure_fresh_token(self) -> None:
+        """Refresh an expired token once, however many requests are waiting.
+
+        OAuth2Session refreshes on its own, but in every thread that sees the
+        expired token.
+        """
+        def expired():
+            expires_at = self._token.get("expires_at") if self._token else None
+            return expires_at is not None and expires_at < time.time()
+
+        if not expired():
+            return
+        with self._token_lock:
+            if expired():
+                if self.auth_invalid:
+                    raise SiedleAuthError(
+                        "Siedle rejected the refresh token — re-authentication required"
+                    )
+                self._tokenSaver(self._client.refresh_token(REFRESH_URL, timeout=30))
+
     def _note_auth_failure(self, err: Exception) -> None:
         """Remember a dead grant instead of retrying it forever."""
         text = str(err).lower()
@@ -424,6 +447,7 @@ class Siedle:
             url += "?" + query_string
             
         try:
+            self._ensure_fresh_token()
             response: requests.Response = self._client.get(
                 url,
                 timeout=30
@@ -435,6 +459,7 @@ class Siedle:
             if e.response is not None and e.response.status_code == 401:
                 try:
                     self.refreshToken(force_expire=True)
+                    self._ensure_fresh_token()
                     response = self._client.get(url, timeout=30)
                     response.raise_for_status()
                     return response.json()
@@ -447,6 +472,10 @@ class Siedle:
         except requests.exceptions.RequestException as e:
             _LOGGER.error("Error Siedle API: %s" % e)
             raise
+        except Exception as e:
+            # The token refresh reports a rejected grant with its own class
+            self._note_auth_failure(e)
+            raise
 
     def _post(self, endpoint, data, **params):
         """Siedle POST request method."""
@@ -456,6 +485,7 @@ class Siedle:
             url += "?" + query_string
             
         try:
+            self._ensure_fresh_token()
             response: requests.Response = self._client.post(
                 url,
                 json=data,
@@ -468,6 +498,7 @@ class Siedle:
             if e.response is not None and e.response.status_code == 401:
                 try:
                     self.refreshToken(force_expire=True)
+                    self._ensure_fresh_token()
                     _LOGGER.debug("Retrying POST with refreshed token")
                     response = self._client.post(url, json=data, timeout=30)
                     response.raise_for_status()
@@ -481,6 +512,10 @@ class Siedle:
         except requests.exceptions.RequestException as e:
             _LOGGER.error("Error Siedle API: %s", e)
             raise
+        except Exception as e:
+            # The token refresh reports a rejected grant with its own class
+            self._note_auth_failure(e)
+            raise
 
     def _put(self, endpoint, data, **params):
         """Siedle PUT request method."""
@@ -490,6 +525,7 @@ class Siedle:
             url += "?" + query_string
             
         try:
+            self._ensure_fresh_token()
             response: requests.Response = self._client.put(
                 url,
                 json=data,
@@ -502,6 +538,7 @@ class Siedle:
             if e.response is not None and e.response.status_code == 401:
                 try:
                     self.refreshToken(force_expire=True)
+                    self._ensure_fresh_token()
                     response = self._client.put(url, json=data, timeout=30)
                     response.raise_for_status()
                     return response.json() if response.text else {}
@@ -513,6 +550,10 @@ class Siedle:
             raise
         except requests.exceptions.RequestException as e:
             _LOGGER.error("Error Siedle API: %s", e)
+            raise
+        except Exception as e:
+            # The token refresh reports a rejected grant with its own class
+            self._note_auth_failure(e)
             raise
 
 
@@ -539,7 +580,11 @@ class Siedle:
         except Exception as e:
             _LOGGER.error(f"Failed to load config: {e}")
     
-    def _load_contacts(self):
+    def refresh_contacts(self) -> bool:
+        """Load the contacts again; False if that failed and the old list stays."""
+        return self._load_contacts()
+
+    def _load_contacts(self) -> bool:
         """Load door contacts"""
         try:
             result = self._get("/api/endpoint/v1/endpoint/contacts", type="DOOR")
@@ -548,8 +593,10 @@ class Siedle:
             else:
                 self._contacts = []
             _LOGGER.info(f"Loaded {len(self._contacts)} door contacts")
+            return True
         except Exception as e:
             _LOGGER.error(f"Failed to load contacts: {e}")
+            return False
     
     def activate_endpoint(self):
         """
@@ -723,12 +770,14 @@ class Siedle:
         host = parsed.hostname or ""
         if parsed.scheme != "https" or not (host == "siedle.com" or host.endswith(".siedle.com")):
             raise ValueError(f"Video source is not an HTTPS URL at siedle.com (host: {host or 'none'})")
+        self._ensure_fresh_token()
         response = self._client.get(url, headers={"content-type": "image/jpeg"}, timeout=5)
         response.raise_for_status()
         return response.content
 
     def stop_video_stream(self, stream_id):
         """End a video stream."""
+        self._ensure_fresh_token()
         response = self._client.delete(
             BASE_URL + f"/api/endpoint/v1/endpoint/videostreams/{stream_id}", timeout=10
         )

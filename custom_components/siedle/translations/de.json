@@ -8,6 +8,10 @@
       "qr_scan": {
         "title": "QR-Code scannen",
         "description": "Bitte scannen Sie den QR-Code aus Ihrer Siedle App mit der Handy-Kamera.\n\nNach dem Scannen werden Sie automatisch zurückgeleitet."
+      },
+      "reauth_confirm": {
+        "title": "Erneut bei Siedle anmelden",
+        "description": "Siedle akzeptiert die gespeicherten Zugangsdaten nicht mehr. Lassen Sie einen neuen QR-Code für ein Gerät erstellen und scannen Sie ihn im nächsten Schritt. Entitäten und Optionen bleiben erhalten."
       }
     },
     "error": {
@@ -19,7 +23,8 @@
       "already_configured": "Dieses Siedle-Gerät ist bereits konfiguriert.",
       "invalid_qr": "Ungültige QR-Code Daten.",
       "cannot_connect": "Verbindung zum Siedle-Server nicht möglich.",
-      "unknown": "Unbekannter Fehler aufgetreten."
+      "unknown": "Unbekannter Fehler aufgetreten.",
+      "reauth_successful": "Die Anmeldung wurde erneuert."
     }
   },
   "options": {
@@ -33,7 +38,6 @@
           "call_forwarding": "Anrufweiterleitung",
           "forward_schedule": "Zeitplan Weiterleitung",
           "dtmf_settings": "DTMF Türöffner",
-          "announcement": "Bitte-Warten-Ansage",
           "recording": "Aufzeichnung",
           "fritzbox": "Fritz!Box Integration"
         }
@@ -91,14 +95,6 @@
           "dtmf_light_code": "Licht-Schalten Code (z.B. * oder 56*)"
         }
       },
-      "announcement": {
-        "title": "Bitte-Warten-Ansage",
-        "description": "Spielt eine 'Bitte warten'-Ansage für den Besucher an der Türstation ab, während der Anruf weitergeleitet wird.\n\nStellen Sie eine WAV-Datei bereit (8kHz, 16-bit, Mono) im Config-Ordner. Ohne Datei wird ein kurzer Signalton abgespielt.",
-        "data": {
-          "announcement_enabled": "Ansage aktivieren",
-          "announcement_file": "WAV-Datei Pfad (relativ zu config, z.B. siedle/bitte_warten.wav)"
-        }
-      },
       "recording": {
         "title": "Aufzeichnung",
         "description": "Konfigurieren Sie die automatische Aufzeichnung bei Klingeln.",
@@ -119,6 +115,19 @@
           "fritzbox_password": "Fritz!Box Passwort",
           "fritzbox_phone_number": "Anzurufende Nummer (z.B. **9)"
         }
+      }
+    }
+  },
+  "selector": {
+    "weekday": {
+      "options": {
+        "0": "Montag",
+        "1": "Dienstag",
+        "2": "Mittwoch",
+        "3": "Donnerstag",
+        "4": "Freitag",
+        "5": "Samstag",
+        "6": "Sonntag"
       }
     }
   },
