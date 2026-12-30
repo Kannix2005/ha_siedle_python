@@ -105,7 +105,26 @@ class DoorCameraStreamTest(unittest.TestCase):
     def setUp(self):
         self.now = 100.0
         self.api = FakeApi()
-        self.stream = video.DoorCameraStream(self.api, clock=lambda: self.now)
+        self.stream = video.DoorCameraStream(self.api, clock=lambda: self.now, sleep=self.sleep)
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def test_first_picture_may_take_a_moment(self):
+        # Seen with a real camera: HTTP 404 right after the stream was started
+        answers = [RuntimeError("404")] * 4 + [b"jpeg"]
+        with mock.patch.object(self.api, "get_video_image", side_effect=answers) as image:
+            self.assertEqual(self.stream.fetch(), b"jpeg")
+        self.assertEqual(image.call_count, 5)
+        self.assertEqual(self.api.calls, ["start"])
+        self.assertLess(self.now, 100 + video.FIRST_PICTURE_TIMEOUT)
+
+    def test_a_foreign_host_is_not_asked_again(self):
+        with mock.patch.object(self.api, "get_video_image", side_effect=ValueError("host")) as image:
+            self.assertIsNone(self.stream.fetch())
+            self.assertIsNone(self.stream.fetch())
+        self.assertEqual(image.call_count, 1)
+        self.assertEqual(self.api.calls, ["start", "stop"])
 
     def test_stream_is_started_once_and_reused(self):
         self.assertEqual(self.stream.fetch(), b"jpeg")
@@ -140,12 +159,25 @@ class DoorCameraStreamTest(unittest.TestCase):
         self.assertEqual(video._describe(err), "RuntimeError (HTTP 404)")
         self.assertEqual(video._describe(RuntimeError("secret")), "RuntimeError")
 
-    def test_failed_image_closes_the_stream(self):
+    def test_a_missing_picture_does_not_end_a_running_stream(self):
         self.stream.fetch()
         self.api.fail = {"image"}
         self.assertIsNone(self.stream.fetch())
-        self.assertEqual(self.api.calls, ["start", "image", "image", "stop"])
+        self.assertTrue(self.stream.active)
+        self.api.fail = set()
+        self.assertEqual(self.stream.fetch(), b"jpeg")
+        self.assertEqual(self.api.calls.count("start"), 1)
+
+    def test_a_dead_stream_is_replaced(self):
+        # e.g. the stream of the last ring, asked again during the next one
+        self.stream.fetch()
+        self.now += 60
+        self.api.fail = {"image"}
+        self.assertIsNone(self.stream.fetch())
         self.assertFalse(self.stream.active)
+        self.api.fail = set()
+        self.assertEqual(self.stream.fetch(), b"jpeg")
+        self.assertEqual(self.api.calls.count("start"), 2)
 
 
 class CameraEntityTest(unittest.IsolatedAsyncioTestCase):

@@ -297,6 +297,33 @@ class DoorCallLoginTest(unittest.TestCase):
         self.assertEqual(hdr(self.siedle[-1], "Via").split("branch=")[1],
                          hdr(self.siedle[2], "Via").split("branch=")[1])
 
+    def test_address_has_port_and_transport_like_the_app(self):
+        uri = "sip:1887@sip.siedle:5061;transport=udp"
+        self.assertTrue(self.siedle[0].startswith(f"INVITE {uri} SIP/2.0"))
+        self.feed(self.siedle[0], 407, extra=self.PROXY)
+        self.assertTrue(self.siedle[2].startswith(f"INVITE {uri} SIP/2.0"))
+        self.assertIn(f'uri="{uri}"', hdr(self.siedle[2], "Proxy-Authorization"))
+
+    def test_an_unanswered_call_ends_by_itself(self):
+        self.mgr._end_call()
+        self.siedle.clear()
+        with mock.patch.object(sm.threading, "Timer") as timer:
+            self.mgr.call_door("1887")
+        fire, args = timer.call_args.args[1], timer.call_args.kwargs["args"]
+        self.feed(self.siedle[0], 407, extra=self.PROXY)  # the login keeps the timer valid
+        fire(*args)
+        self.assertTrue(self.siedle[-1].startswith("CANCEL "))
+        self.assertEqual(self.mgr.state, sm.CallState.IDLE)
+        self.mgr.call_door("1887")
+        fire(*args)  # too late, belongs to the first call
+        self.assertEqual(self.mgr.state, sm.CallState.RINGING_OUT)
+
+    def test_an_answered_call_is_not_ended_by_the_timer(self):
+        call_id = self.mgr._siedle_call.call_id
+        self.feed(self.siedle[0], 200, body=self.SAVP)
+        self.mgr._door_call_timeout(call_id)
+        self.assertIsNotNone(self.mgr._siedle_call)
+
     def test_offer_is_encrypted_and_names_the_public_address(self):
         offer = self.siedle[0]
         self.assertIn("c=IN IP4 84.1.2.3", offer)

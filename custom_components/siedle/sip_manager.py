@@ -2363,10 +2363,31 @@ class SipCallManager:
         )
         self._door_media_ready = False
         self._door_call_outgoing = True
-        self._send_door_invite(f"sip:{target_number}@{self._siedle_conn.config.host}")
+        # Same address as in the official app. Without port and transport the
+        # server answered 100 Trying and nothing else.
+        config = self._siedle_conn.config
+        self._send_door_invite(
+            f"sip:{target_number}@{config.host}:{config.port};transport={config.transport_str.lower()}"
+        )
+        timer = threading.Timer(
+            self.DOOR_CALL_TIMEOUT, self._door_call_timeout, args=(self._siedle_call.call_id,)
+        )
+        timer.daemon = True
+        timer.start()
 
         self._set_state(CallState.RINGING_OUT, {"target": target_number, "door_call": True})
         return True
+
+    # Give up a door call that nobody answers
+    DOOR_CALL_TIMEOUT = 60.0
+
+    @_call_locked
+    def _door_call_timeout(self, call_id: str) -> None:
+        call = self._siedle_call
+        if (call and call.call_id == call_id and call.state == CallState.RINGING_OUT
+                and not self._door_media_ready):
+            _LOGGER.warning("Door call: no answer after %d s", self.DOOR_CALL_TIMEOUT)
+            self._end_call()
 
     def _send_door_invite(self, to_uri: str, retry_of: Optional[SipCall] = None,
                           proxy_auth: bool = False) -> None:

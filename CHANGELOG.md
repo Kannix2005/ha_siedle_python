@@ -5,6 +5,15 @@ Alle wichtigen Änderungen an diesem Projekt werden hier dokumentiert.
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [3.3.0b5] - 2026-12-30
+
+Vorabversion zum Testen. Türkamera und Türruf sind an einer echten Anlage noch nicht erfolgreich erprobt. Beide Korrekturen beruhen auf dem Test von @x-MaxG-x in #18.
+
+### Behoben
+- **Türkamera:** Die Cloud antwortet nach dem Start des Streams zunächst mit 404. Die Integration gab dann sofort auf und pausierte 30 Sekunden. Sie fragt jetzt wie die Siedle-App weiter, bis das erste Bild da ist (höchstens 7 Sekunden). Ein einzelnes fehlendes Bild beendet den Stream nicht mehr.
+- **`siedle.call_door`:** Der Ruf geht an dieselbe Adresse wie in der Siedle-App, mit Port und Transport. Bisher antwortete der Server nur mit `100 Trying`.
+- Ein Türruf, den niemand annimmt, endet nach 60 Sekunden. Bisher blieb er offen und blockierte weitere Rufe.
+
 ## [3.3.0b4] - 2026-12-23
 
 Vorabversion zum Testen. Türkamera und Türruf sind an einer echten Anlage noch nicht erprobt.

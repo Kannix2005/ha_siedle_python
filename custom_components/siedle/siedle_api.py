@@ -771,7 +771,7 @@ class Siedle:
         if parsed.scheme != "https" or not (host == "siedle.com" or host.endswith(".siedle.com")):
             raise ValueError(f"Video source is not an HTTPS URL at siedle.com (host: {host or 'none'})")
         self._ensure_fresh_token()
-        response = self._client.get(url, headers={"content-type": "image/jpeg"}, timeout=5)
+        response = self._client.get(url, headers={"content-type": "image/jpeg"}, timeout=2)
         response.raise_for_status()
         return response.content
 
