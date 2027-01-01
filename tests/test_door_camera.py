@@ -1,6 +1,7 @@
 """Door camera: the app asks the cloud for a video stream and pulls single JPEGs from it."""
 import asyncio
 import importlib
+import sys
 import time
 import types
 import unittest
@@ -18,7 +19,16 @@ class _Camera:
     hass = None
 
 
-test_forwarding_switch._stub("homeassistant.components.camera", Camera=_Camera, CameraEntityFeature=int)
+async def _still_stream(request, image_cb, content_type, interval):
+    """Like Home Assistant: the stream ends with the first missing picture."""
+    while image := await image_cb():
+        request.pictures.append(image)
+        await asyncio.sleep(0)
+
+
+test_forwarding_switch._stub("homeassistant.components.camera", Camera=_Camera, CameraEntityFeature=int,
+                             async_get_still_stream=_still_stream)
+sys.modules["homeassistant.core"].callback = lambda func: func
 camera = importlib.import_module("siedle_ut.camera")
 
 STREAM = {"id": "s1", "cameraId": "cam1", "videoSourceUrl": "https://sus2.siedle.com/v/s1/data"}
@@ -168,6 +178,29 @@ class DoorCameraStreamTest(unittest.TestCase):
         self.assertEqual(self.stream.fetch(), b"jpeg")
         self.assertEqual(self.api.calls.count("start"), 1)
 
+    def test_a_ring_gets_a_new_stream_at_once(self):
+        # The one opened before the ring never delivers a picture
+        answers = [RuntimeError("404"), RuntimeError("404"), b"jpeg"]
+
+        def image(_url):
+            if len(answers) == 2:
+                self.stream.new_ring()  # while another thread is waiting
+            result = answers.pop(0)
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+        with mock.patch.object(self.api, "get_video_image", side_effect=image):
+            self.assertEqual(self.stream.fetch(), b"jpeg")
+        self.assertEqual(self.api.calls, ["start", "stop", "start"])
+
+    def test_a_ring_ends_the_pause_after_a_refusal(self):
+        self.api.fail = {"start"}
+        self.stream.fetch()
+        self.api.fail = set()
+        self.stream.new_ring()
+        self.assertEqual(self.stream.fetch(), b"jpeg")
+
     def test_a_dead_stream_is_replaced(self):
         # e.g. the stream of the last ring, asked again during the next one
         self.stream.fetch()
@@ -209,6 +242,37 @@ class CameraEntityTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.5)
         self.assertEqual(self.api.calls, ["start", "image", "stop"])
         self.assertFalse(self.stream.active)
+
+    async def test_an_open_view_waits_for_the_ring(self):
+        # Opened before anybody rings: 404 until the call, then live pictures
+        no_wait = mock.patch.object(video, "FIRST_PICTURE_TIMEOUT", 0)
+        no_wait.start()
+        self.addCleanup(no_wait.stop)
+        cam = self.entity()
+        cam.content_type, cam.frame_interval = "image/jpeg", 0
+        request = types.SimpleNamespace(pictures=[], transport=mock.Mock(**{"is_closing.return_value": False}))
+        self.api.fail = {"start"}
+        view = asyncio.create_task(cam.handle_async_mjpeg_stream(request))
+        await asyncio.sleep(0.1)
+        self.assertFalse(view.done())
+        self.assertEqual(self.api.calls, ["start"])  # the cloud is not asked over and over
+
+        self.api.fail = set()
+        cam._handle_ring(types.SimpleNamespace(data={"entry_id": "other"}))
+        await asyncio.sleep(0.05)
+        self.assertEqual(request.pictures, [])
+        cam._handle_ring(types.SimpleNamespace(data={"entry_id": "e"}))
+        await asyncio.sleep(0.1)
+        self.assertGreater(len(request.pictures), 1)
+
+        self.api.fail = {"image"}  # the call is over
+        cam._last_image_time = None  # ... and the last picture too old to be shown
+        await asyncio.sleep(0.05)
+        self.assertFalse(view.done())
+        request.transport.is_closing.return_value = True
+        cam._handle_ring(types.SimpleNamespace(data={"entry_id": "e"}))
+        await asyncio.wait_for(view, 1)  # the browser is gone
+        await cam.async_will_remove_from_hass()
 
     async def test_an_old_picture_is_not_returned_as_a_new_one(self):
         cam = self.entity()

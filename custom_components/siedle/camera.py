@@ -3,13 +3,18 @@
 The pictures come from the video stream endpoint of the Siedle cloud, see
 video.py. Not tested with a real door camera yet.
 """
+import asyncio
 import logging
 import os
 from datetime import datetime, timedelta
 
-from homeassistant.components.camera import Camera, CameraEntityFeature
+from homeassistant.components.camera import (
+    Camera,
+    CameraEntityFeature,
+    async_get_still_stream,
+)
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN, CONF_RECORDING_PATH, DEFAULT_RECORDING_PATH
@@ -17,6 +22,8 @@ from .video import DoorCameraStream
 
 # End the cloud stream when nobody has asked for a picture for this long
 STREAM_IDLE_SECONDS = 30
+# How often a waiting view checks whether the browser is still there
+VIEW_CHECK_SECONDS = 30
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -58,6 +65,52 @@ class SiedleDoorCamera(Camera):
         self._last_image_time: datetime | None = None
         self._stream = stream
         self._idle_handle = None
+        self._ring = asyncio.Event()
+
+    async def async_added_to_hass(self) -> None:
+        """Listen for the doorbell."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self.hass.bus.async_listen(f"{DOMAIN}_doorbell", self._handle_ring)
+        )
+
+    @callback
+    def _handle_ring(self, event) -> None:
+        """Get a new stream and wake up every open view."""
+        if event.data.get("entry_id") != self._entry.entry_id:
+            return
+        self._stream.new_ring()
+        self._ring.set()
+        self._ring = asyncio.Event()
+
+    async def handle_async_mjpeg_stream(self, request):
+        """Serve live pictures to an open view.
+
+        Home Assistant ends the stream with the first missing picture, and the
+        view stays on "connecting" until it is opened again. Without a call
+        there is no picture, so wait for the next ring instead.
+        """
+        async def next_picture() -> bytes | None:
+            while True:
+                ring = self._ring
+                image = await self.async_camera_image()
+                if image:
+                    return image
+                # Ask a running stream again soon, otherwise wait for a ring
+                wait = 1 if self._stream.active else VIEW_CHECK_SECONDS
+                while True:
+                    try:
+                        await asyncio.wait_for(ring.wait(), wait)
+                    except (TimeoutError, asyncio.TimeoutError):
+                        pass
+                    if request.transport is None or request.transport.is_closing():
+                        return None
+                    if ring.is_set() or self._stream.active:
+                        break
+
+        return await async_get_still_stream(
+            request, next_picture, self.content_type, self.frame_interval
+        )
 
     @property
     def is_on(self) -> bool:

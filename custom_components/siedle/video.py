@@ -41,6 +41,7 @@ class DoorCameraStream:
         self._lock = threading.RLock()
         self._stream: Optional[dict] = None
         self._retry_at = 0.0
+        self._renew = False
         self._started_at = 0.0
         self._last_picture_at: Optional[float] = None  # of the current stream
 
@@ -48,12 +49,23 @@ class DoorCameraStream:
     def active(self) -> bool:
         return self._stream is not None
 
+    def new_ring(self) -> None:
+        """Use a new stream from now on; the one from before never gets pictures.
+
+        Only sets a flag: fetch() may hold the lock for seconds.
+        """
+        self._renew = True
+
     def fetch(self) -> Optional[bytes]:
         """Return one JPEG picture, or None if there is none right now."""
         with self._lock:
-            if self._stream is None and not self._start():
-                return None
             while True:
+                if self._renew:
+                    self._renew = False
+                    self._retry_at = 0.0
+                    self.stop()
+                if self._stream is None and not self._start():
+                    return None
                 try:
                     image = self._api.get_video_image(self._stream["videoSourceUrl"])
                 except ValueError as err:
@@ -69,7 +81,8 @@ class DoorCameraStream:
                         self._sleep(FIRST_PICTURE_INTERVAL)
                         continue
                     if self._last_picture_at is None:
-                        _LOGGER.warning(
+                        # Normal while nobody rings
+                        _LOGGER.info(
                             "Door camera sent no picture within %.0f s: %s", waited, _describe(err)
                         )
                     if now - (self._last_picture_at or self._started_at) > STREAM_DEAD_AFTER:

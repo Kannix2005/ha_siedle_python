@@ -5,6 +5,17 @@ Alle wichtigen Änderungen an diesem Projekt werden hier dokumentiert.
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [3.3.0b6] - 2027-01-01
+
+Vorabversion zum Testen. Die Türkamera hat in #18 zum ersten Mal Bilder geliefert (Dank an @x-MaxG-x).
+
+### Behoben
+- **Eine Kameraansicht, die schon vor dem Klingeln offen war, blieb auf „Wird verbunden" stehen**, bis man sie neu öffnete. Sie wartet jetzt auf das Klingeln und wechselt dann von selbst auf Live.
+- Bei jedem Klingeln wird ein neuer Stream angefordert. Ein Stream, der vorher ohne Ruf geöffnet wurde, liefert keine Bilder und wurde bisher weiterbenutzt.
+
+### Bekannt
+- Ohne Türruf liefert die Cloud kein Bild.
+
 ## [3.3.0b5] - 2026-12-30
 
 Vorabversion zum Testen. Türkamera und Türruf sind an einer echten Anlage noch nicht erfolgreich erprobt. Beide Korrekturen beruhen auf dem Test von @x-MaxG-x in #18.
