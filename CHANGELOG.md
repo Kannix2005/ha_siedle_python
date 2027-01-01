@@ -5,6 +5,15 @@ Alle wichtigen Änderungen an diesem Projekt werden hier dokumentiert.
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [3.3.0b7] - 2027-01-01
+
+Vorabversion zum Testen. Der Türruf ist an einer echten Anlage noch nicht zustande gekommen.
+
+### Geändert
+- **`siedle.call_door`:** Die Rufnachricht ist an die der Siedle-App angeglichen: kein Anzeigename (bisher mit Umlaut) sowie kein Port und kein Transport in Absender und Empfänger. Auf einer Anlage, auf der die App die Tür rufen kann, blieb der Ruf bisher nach `100 Trying` stehen (#18, Dank an @x-MaxG-x).
+- Nach dem Annehmen gehen Bestätigung und Auflegen über die vom Server vorgegebene Route.
+- Nimmt die Türstation einen Türruf an, zeigt die Türkamera Bilder wie beim Klingeln.
+
 ## [3.3.0b6] - 2027-01-01
 
 Vorabversion zum Testen. Die Türkamera hat in #18 zum ersten Mal Bilder geliefert (Dank an @x-MaxG-x).

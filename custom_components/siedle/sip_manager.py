@@ -35,6 +35,11 @@ def _redact(text: str) -> str:
     return re.sub(r'response="[^"]*"', 'response="<redacted>"', text)
 
 
+def _header_uri(uri: str) -> str:
+    """URI for From and To, where RFC 3261 (table 1) allows no port or parameters."""
+    return re.sub(r"(@[^:;]+).*$", r"\1", uri)
+
+
 def _is_private_ip(host: str) -> bool:
     """Check if a host/IP is on a private (RFC 1918) network."""
     try:
@@ -153,6 +158,9 @@ class SipCall:
     auth_attempted: bool = False
     # SDP of our 200 OK, sent again when the peer re-INVITEs within the call.
     local_sdp: Optional[str] = None
+    # Outgoing call answered behind a proxy: where ACK and BYE go
+    remote_target: Optional[str] = None
+    route_set: List[str] = field(default_factory=list)
     
     def next_cseq(self) -> int:
         """Get and increment CSeq."""
@@ -504,7 +512,8 @@ class SipConnection:
         branch = uuid.uuid4().hex[:12]
         
         transport_str = self.config.transport_str
-        display_name = self.config.display_name or "Siedle Türstation"
+        # The phone shows the name; the Siedle app sends none
+        display_name = f'"{self.config.display_name}" ' if self.config.display_name else ""
         
         # Use custom SDP or generate default
         if sdp_override:
@@ -526,16 +535,18 @@ class SipConnection:
                 f"a=sendrecv\r\n"
             )
         
-        local_from = f'"{display_name}" <sip:{self.config.username}@{self.config.host}>;tag={from_tag}'
+        local_from = f'{display_name}<sip:{self.config.username}@{self.config.host}>;tag={from_tag}'
         lines = [
             f"INVITE {to_uri} SIP/2.0",
             f"Via: SIP/2.0/{transport_str} {local_ip}:{self._local_port};rport;branch=z9hG4bK-{branch}",
             "Max-Forwards: 70",
             f"From: {local_from}",
-            f"To: <{to_uri}>",
+            f"To: <{_header_uri(to_uri)}>",
             f"Call-ID: {call_id}",
             f"CSeq: {cseq} INVITE",
             f"Contact: <sip:{self.config.username}@{contact_host}:{contact_port};transport={transport_str.lower()}>",
+            "Allow: INVITE, ACK, BYE, CANCEL, UPDATE, INFO, NOTIFY, MESSAGE, OPTIONS",
+            "User-Agent: Siedle-HA/1.0",
             *([auth_header] if auth_header else []),
             "Content-Type: application/sdp",
             f"Content-Length: {len(sdp)}",
@@ -637,12 +648,13 @@ class SipConnection:
         branch = uuid.uuid4().hex[:12]
         transport_str = self.config.transport_str
         
-        to_header = f"<{call.to_uri}>"
+        to_header = f"<{_header_uri(call.to_uri)}>"
         if call.to_tag:
-            to_header = f"<{call.to_uri}>;tag={call.to_tag}"
+            to_header = f"<{_header_uri(call.to_uri)}>;tag={call.to_tag}"
         
         lines = [
-            f"BYE {call.to_uri} SIP/2.0",
+            f"BYE {call.remote_target or call.to_uri} SIP/2.0",
+            *(f"Route: {route}" for route in call.route_set),
             f"Via: SIP/2.0/{transport_str} {local_ip}:{self._local_port};rport;branch=z9hG4bK-{branch}",
             "Max-Forwards: 70",
             f"From: {call.local_from or f'<{call.from_uri}>;tag={call.from_tag}'}",
@@ -704,7 +716,8 @@ class SipConnection:
         transport_str = self.config.transport_str
         
         lines = [
-            f"ACK {call.to_uri} SIP/2.0",
+            f"ACK {call.remote_target or call.to_uri} SIP/2.0",
+            *(f"Route: {route}" for route in call.route_set),
             f"Via: SIP/2.0/{transport_str} {local_ip}:{self._local_port};rport;branch={branch}",
             "Max-Forwards: 70",
             f"From: {call.local_from or f'<{call.from_uri}>;tag={call.from_tag}'}",
@@ -732,7 +745,7 @@ class SipConnection:
             f"Via: SIP/2.0/{transport_str} {local_ip}:{self._local_port};rport;branch={call.via_branch}",
             "Max-Forwards: 70",
             f"From: {call.local_from or f'<{call.from_uri}>;tag={call.from_tag}'}",
-            f"To: <{call.to_uri}>",
+            f"To: <{_header_uri(call.to_uri)}>",
             f"Call-ID: {call.call_id}",
             f"CSeq: {call.invite_cseq} CANCEL",
             "Content-Length: 0",
@@ -1915,6 +1928,10 @@ class SipCallManager:
             if len(cseq) != 2 or cseq[1].upper() != "INVITE" or not cseq[0].isdecimal():
                 return
             status = msg.status_code or 0
+            # Who answers, and why, tells how far a door call gets
+            _LOGGER.debug("Siedle: %s details: %s", status, [
+                (k, v) for k, v in msg.header_list if k.lower() in ("server", "reason", "warning")
+            ])
             call = self._siedle_call
             if not (self._door_call_outgoing and call and msg.call_id == call.call_id
                     and int(cseq[0]) == call.invite_cseq):
@@ -2405,6 +2422,10 @@ class SipCallManager:
         call = self._siedle_call
         if not call:
             return
+        contact = next((v for k, v in msg.header_list if k.lower() in ("contact", "m")), None)
+        if contact:
+            call.remote_target = self._extract_uri(contact)
+        call.route_set = list(reversed(msg.record_route_list))
         try:
             self._siedle_conn.send(self._siedle_conn.create_ack(call, msg))
         except Exception as e:

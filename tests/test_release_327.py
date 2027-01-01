@@ -35,7 +35,8 @@ def starts(messages):
 
 
 def with_phone(targets="11,12", **kwargs):
-    cfg = sm.SipConfig(host="192.168.178.1", port=5060, username="t", password="p")
+    cfg = sm.SipConfig(host="192.168.178.1", port=5060, username="t", password="p",
+                       display_name="Siedle Türstation")
     mgr = manager(external_config=cfg, forward_to_number=targets, forward_timeout=0, **kwargs)
     ext = sm.SipConnection(cfg, "External-SIP")
     ext._socket, ext._local_ip, ext._registered = FakeSocket(), "192.168.178.26", True
@@ -303,6 +304,35 @@ class DoorCallLoginTest(unittest.TestCase):
         self.feed(self.siedle[0], 407, extra=self.PROXY)
         self.assertTrue(self.siedle[2].startswith(f"INVITE {uri} SIP/2.0"))
         self.assertIn(f'uri="{uri}"', hdr(self.siedle[2], "Proxy-Authorization"))
+
+    def test_headers_match_what_the_app_sends(self):
+        # No display name (ours had an umlaut), no port or transport in
+        # From and To (RFC 3261 table 1), all requests of the call alike
+        self.feed(self.siedle[0], 407, extra=self.PROXY)
+        self.mgr.hangup()
+        self.assertEqual(self.methods(self.siedle), ["INVITE", "ACK", "INVITE", "CANCEL"])
+        for request in self.siedle:
+            self.assertRegex(hdr(request, "From"), r"^<sip:s@sip\.siedle>;tag=\w+$")
+            self.assertRegex(hdr(request, "To"), r"^<sip:1887@sip\.siedle>(;tag=srv1)?$")
+            self.assertIn(" sip:1887@sip.siedle:5061;transport=udp SIP/2.0", request)
+            request.encode("ascii")
+        self.assertIn("INVITE", hdr(self.siedle[0], "Allow"))
+
+    def test_answered_call_follows_the_route_of_the_server(self):
+        route = ("Record-Route: <sip:edge.siedle:5061;transport=tls;lr>",
+                 "Record-Route: <sip:10.1.1.1;lr>",
+                 "Contact: <sip:asterisk@10.100.31.70:5060>")
+        self.feed(self.siedle[0], 200, body=self.SAVP, extra=route)
+        self.mgr._end_call()
+        for request, method in zip(self.siedle[1:], ("ACK", "BYE")):
+            self.assertTrue(request.startswith(f"{method} sip:asterisk@10.100.31.70:5060 SIP/2.0"))
+            self.assertEqual([l for l in request.split("\r\n") if l.startswith("Route:")],
+                             ["Route: <sip:10.1.1.1;lr>", "Route: <sip:edge.siedle:5061;transport=tls;lr>"])
+            self.assertEqual(hdr(request, "To"), "<sip:1887@sip.siedle>;tag=srv1")
+
+    def test_phone_still_sees_the_name_of_the_door(self):
+        self.feed(self.siedle[0], 200, body=self.SAVP)
+        self.assertTrue(hdr(self.phone[0], "From").startswith('"'))
 
     def test_an_unanswered_call_ends_by_itself(self):
         self.mgr._end_call()

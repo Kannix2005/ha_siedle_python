@@ -73,6 +73,9 @@ class SiedleDoorCamera(Camera):
         self.async_on_remove(
             self.hass.bus.async_listen(f"{DOMAIN}_doorbell", self._handle_ring)
         )
+        self.async_on_remove(
+            self.hass.bus.async_listen(f"{DOMAIN}_call_state", self._handle_call_state)
+        )
 
     @callback
     def _handle_ring(self, event) -> None:
@@ -82,6 +85,12 @@ class SiedleDoorCamera(Camera):
         self._stream.new_ring()
         self._ring.set()
         self._ring = asyncio.Event()
+
+    @callback
+    def _handle_call_state(self, event) -> None:
+        """A door station that answered siedle.call_door sends pictures, too."""
+        if event.data.get("state") == "connected" and event.data.get("data", {}).get("door_call"):
+            self._handle_ring(event)
 
     async def handle_async_mjpeg_stream(self, request):
         """Serve live pictures to an open view.

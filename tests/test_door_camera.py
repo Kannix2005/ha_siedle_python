@@ -277,6 +277,17 @@ class CameraEntityTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(view, 1)  # the browser is gone
         await cam.async_will_remove_from_hass()
 
+    async def test_an_answered_door_call_counts_like_a_ring(self):
+        cam = self.entity()
+        with mock.patch.object(self.stream, "new_ring") as ring:
+            for data in ({"state": "ringing_out", "data": {"door_call": True}},
+                         {"state": "connected", "data": {}}):
+                cam._handle_call_state(types.SimpleNamespace(data={"entry_id": "e", **data}))
+            ring.assert_not_called()
+            cam._handle_call_state(types.SimpleNamespace(
+                data={"entry_id": "e", "state": "connected", "data": {"door_call": True}}))
+            ring.assert_called_once()
+
     async def test_an_old_picture_is_not_returned_as_a_new_one(self):
         cam = self.entity()
         self.assertEqual(await cam.async_camera_image(), b"jpeg")
