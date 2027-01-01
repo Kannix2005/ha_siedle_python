@@ -5,6 +5,14 @@ Alle wichtigen Änderungen an diesem Projekt werden hier dokumentiert.
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/),
 und dieses Projekt folgt [Semantic Versioning](https://semver.org/lang/de/).
 
+## [Unreleased]
+
+### Geändert
+- **Türkamera:** Ohne Türruf zeigt eine offene Ansicht ein neutrales Ruhebild statt „Wird verbunden". Nach dem Ruf bleibt das letzte Bild nicht mehr als „Live" stehen.
+
+### Behoben
+- Nach dem Ende eines Rufs fordert die Türkamera keine neuen Streams mehr an und schreibt das fehlende Bild nur einmal ins Log.
+
 ## [3.3.0b7] - 2027-01-01
 
 Vorabversion zum Testen. Der Türruf ist an einer echten Anlage noch nicht zustande gekommen.

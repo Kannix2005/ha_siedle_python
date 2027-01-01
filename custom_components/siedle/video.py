@@ -44,6 +44,7 @@ class DoorCameraStream:
         self._renew = False
         self._started_at = 0.0
         self._last_picture_at: Optional[float] = None  # of the current stream
+        self._reported = False  # missing picture, once per stream
 
     @property
     def active(self) -> bool:
@@ -80,12 +81,15 @@ class DoorCameraStream:
                     if self._last_picture_at is None and waited < FIRST_PICTURE_TIMEOUT:
                         self._sleep(FIRST_PICTURE_INTERVAL)
                         continue
-                    if self._last_picture_at is None:
+                    if self._last_picture_at is None and not self._reported:
                         # Normal while nobody rings
+                        self._reported = True
                         _LOGGER.info(
                             "Door camera sent no picture within %.0f s: %s", waited, _describe(err)
                         )
                     if now - (self._last_picture_at or self._started_at) > STREAM_DEAD_AFTER:
+                        # The call is over; the next ring ends the pause
+                        self._retry_at = now + RETRY_AFTER_FAILURE
                         self.stop()
                     return None
                 if self._last_picture_at is None:
@@ -113,6 +117,7 @@ class DoorCameraStream:
             self._retry_at = self._clock() + RETRY_AFTER_FAILURE
             return False
         self._started_at, self._last_picture_at = self._clock(), None
+        self._reported = False
         _LOGGER.info("Door camera stream started, pictures from %s", host)
         return True
 

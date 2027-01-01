@@ -209,6 +209,8 @@ class DoorCameraStreamTest(unittest.TestCase):
         self.assertIsNone(self.stream.fetch())
         self.assertFalse(self.stream.active)
         self.api.fail = set()
+        self.assertIsNone(self.stream.fetch())  # no new stream without a ring
+        self.stream.new_ring()
         self.assertEqual(self.stream.fetch(), b"jpeg")
         self.assertEqual(self.api.calls.count("start"), 2)
 
@@ -224,7 +226,7 @@ class CameraEntityTest(unittest.IsolatedAsyncioTestCase):
             loop=loop,
             async_add_executor_job=lambda func, *args: loop.run_in_executor(None, func, *args),
         )
-        cam = camera.SiedleDoorCamera(hass, types.SimpleNamespace(entry_id="e"), self.stream)
+        cam = camera.SiedleDoorCamera(hass, types.SimpleNamespace(entry_id="e"), self.stream, b"idle")
         cam.hass = hass
         return cam
 
@@ -244,37 +246,51 @@ class CameraEntityTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.stream.active)
 
     async def test_an_open_view_waits_for_the_ring(self):
-        # Opened before anybody rings: 404 until the call, then live pictures
-        no_wait = mock.patch.object(video, "FIRST_PICTURE_TIMEOUT", 0)
-        no_wait.start()
-        self.addCleanup(no_wait.stop)
+        for target, name, value in ((video, "FIRST_PICTURE_TIMEOUT", 0), (video, "STREAM_DEAD_AFTER", -1)):
+            patcher = mock.patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
         cam = self.entity()
         cam.content_type, cam.frame_interval = "image/jpeg", 0
-        request = types.SimpleNamespace(pictures=[], transport=mock.Mock(**{"is_closing.return_value": False}))
-        self.api.fail = {"start"}
+        request = types.SimpleNamespace(
+            pictures=[], transport=mock.Mock(**{"is_closing.return_value": False}))
+        idle = [b"idle", b"idle\x00"]
+
+        async def until(condition):
+            for _ in range(200):
+                if condition():
+                    return
+                await asyncio.sleep(0.01)
+            self.fail(f"timeout: {request.pictures[-3:]} {self.api.calls[-5:]}")
+
+        def ring(entry_id="e"):
+            cam._handle_ring(types.SimpleNamespace(data={"entry_id": entry_id}))
+
+        self.api.fail = {"image"}  # nobody has rung yet: 404
         view = asyncio.create_task(cam.handle_async_mjpeg_stream(request))
-        await asyncio.sleep(0.1)
-        self.assertFalse(view.done())
-        self.assertEqual(self.api.calls, ["start"])  # the cloud is not asked over and over
+        await until(lambda: "stop" in self.api.calls)
+        await asyncio.sleep(0.05)
+        self.assertEqual(request.pictures, idle)
+        self.assertEqual(self.api.calls.count("start"), 1)  # not asked over and over
 
         self.api.fail = set()
-        cam._handle_ring(types.SimpleNamespace(data={"entry_id": "other"}))
+        ring("other")
         await asyncio.sleep(0.05)
-        self.assertEqual(request.pictures, [])
-        cam._handle_ring(types.SimpleNamespace(data={"entry_id": "e"}))
-        await asyncio.sleep(0.1)
-        self.assertGreater(len(request.pictures), 1)
+        self.assertEqual(request.pictures, idle)
+        for _ in range(2):  # the second ring works like the first
+            self.api.fail = set()
+            ring()
+            await until(lambda: request.pictures[-1] == b"jpeg")
+            self.api.fail = {"image"}  # the call is over
+            await until(lambda: request.pictures[-2:] == idle)
+            starts = self.api.calls.count("start")
+            await asyncio.sleep(0.05)
+            self.assertEqual(self.api.calls.count("start"), starts)
+            self.assertFalse(view.done())
 
-        self.api.fail = {"image"}  # the call is over
-        # ... and the last picture soon too old to be shown
-        short = mock.patch.object(camera, "STREAM_IDLE_SECONDS", 0.02)
-        short.start()
-        self.addCleanup(short.stop)
-        await asyncio.sleep(0.05)
-        self.assertFalse(view.done())
         request.transport.is_closing.return_value = True
-        cam._handle_ring(types.SimpleNamespace(data={"entry_id": "e"}))
-        await asyncio.wait_for(view, 1)  # the browser is gone
+        ring()
+        await asyncio.wait_for(view, 2)  # the browser is gone
         await cam.async_will_remove_from_hass()
 
     async def test_an_answered_door_call_counts_like_a_ring(self):

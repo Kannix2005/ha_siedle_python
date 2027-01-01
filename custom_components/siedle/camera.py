@@ -39,7 +39,14 @@ async def async_setup_entry(
     if not data:
         return
 
-    async_add_entities([SiedleDoorCamera(hass, entry, DoorCameraStream(data["api"]))], True)
+    def load_idle_picture() -> bytes:
+        with open(os.path.join(os.path.dirname(__file__), "static", "no_call.jpg"), "rb") as file:
+            return file.read()
+
+    idle_picture = await hass.async_add_executor_job(load_idle_picture)
+    async_add_entities(
+        [SiedleDoorCamera(hass, entry, DoorCameraStream(data["api"]), idle_picture)], True
+    )
 
 
 class SiedleDoorCamera(Camera):
@@ -55,7 +62,9 @@ class SiedleDoorCamera(Camera):
     _attr_brand = "Siedle"
     _attr_model = "SUS2"
 
-    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, stream: DoorCameraStream) -> None:
+    def __init__(
+        self, hass: HomeAssistant, entry: ConfigEntry, stream: DoorCameraStream, idle_picture: bytes
+    ) -> None:
         """Initialize camera."""
         super().__init__()
         self._hass = hass
@@ -64,6 +73,7 @@ class SiedleDoorCamera(Camera):
         self._last_image: bytes | None = None
         self._last_image_time: datetime | None = None
         self._stream = stream
+        self._idle_picture = idle_picture
         self._idle_handle = None
         self._ring = asyncio.Event()
 
@@ -95,27 +105,47 @@ class SiedleDoorCamera(Camera):
     async def handle_async_mjpeg_stream(self, request):
         """Serve live pictures to an open view.
 
-        Home Assistant ends the stream with the first missing picture, and the
-        view stays on "connecting" until it is opened again. Without a call
-        there is no picture, so wait for the next ring instead.
+        There are pictures only during a call. Home Assistant ends the stream
+        with the first missing one, and the view then stays on "connecting"
+        until it is opened again. So show a neutral picture and wait for the
+        next ring instead; the last visitor must not look live either.
         """
+        # Browsers show the last but one frame, and Home Assistant skips equal
+        # ones: send it twice, different in a byte behind the end of the JPEG.
+        pending = [self._idle_picture, self._idle_picture + b"\x00"]
+        asking, live = True, False
+
+        async def wait(ring: asyncio.Event, seconds: float) -> bool:
+            """Wait for a ring; False if the browser is gone."""
+            try:
+                await asyncio.wait_for(ring.wait(), seconds)
+            except (TimeoutError, asyncio.TimeoutError):
+                pass
+            return not (request.transport is None or request.transport.is_closing())
+
         async def next_picture() -> bytes | None:
+            nonlocal asking, live
             while True:
+                if pending:
+                    return pending.pop(0)
                 ring = self._ring
-                image = await self.async_camera_image()
-                if image:
-                    return image
-                # Ask a running stream again soon, otherwise wait for a ring
-                wait = 1 if self._stream.active else VIEW_CHECK_SECONDS
-                while True:
-                    try:
-                        await asyncio.wait_for(ring.wait(), wait)
-                    except (TimeoutError, asyncio.TimeoutError):
-                        pass
-                    if request.transport is None or request.transport.is_closing():
-                        return None
-                    if ring.is_set() or self._stream.active:
-                        break
+                if asking:
+                    image = await self._async_fetch()
+                    if image:
+                        live = True
+                        return image
+                    if self._stream.active:
+                        if not await wait(ring, 1):
+                            return None
+                        continue
+                    asking = False
+                    if live:
+                        live = False
+                        pending.extend([self._idle_picture, self._idle_picture + b"\x00"])
+                        continue
+                if not await wait(ring, VIEW_CHECK_SECONDS):
+                    return None
+                asking = ring.is_set() or self._stream.active
 
         return await async_get_still_stream(
             request, next_picture, self.content_type, self.frame_interval
@@ -143,6 +173,17 @@ class SiedleDoorCamera(Camera):
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:
         """Return a fresh picture from the door camera, or a recent one."""
+        image = await self._async_fetch()
+        if image:
+            return image
+        if (self._last_image_time is None
+                or datetime.now() - self._last_image_time > timedelta(seconds=STREAM_IDLE_SECONDS)):
+            # Do not pass the previous visitor off as the current picture
+            return None
+        return self._last_image
+
+    async def _async_fetch(self) -> bytes | None:
+        """Return a fresh picture from the cloud, or None."""
         try:
             image = await self.hass.async_add_executor_job(self._stream.fetch)
         finally:
@@ -154,11 +195,7 @@ class SiedleDoorCamera(Camera):
         if image:
             self._last_image = image
             self._last_image_time = datetime.now()
-        elif (self._last_image_time is None
-                or datetime.now() - self._last_image_time > timedelta(seconds=STREAM_IDLE_SECONDS)):
-            # Do not pass the previous visitor off as the current picture
-            return None
-        return self._last_image
+        return image
 
     def _stop_stream(self) -> None:
         self._idle_handle = None
