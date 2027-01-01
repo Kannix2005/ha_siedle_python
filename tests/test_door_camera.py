@@ -266,7 +266,10 @@ class CameraEntityTest(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(len(request.pictures), 1)
 
         self.api.fail = {"image"}  # the call is over
-        cam._last_image_time = None  # ... and the last picture too old to be shown
+        # ... and the last picture soon too old to be shown
+        short = mock.patch.object(camera, "STREAM_IDLE_SECONDS", 0.02)
+        short.start()
+        self.addCleanup(short.stop)
         await asyncio.sleep(0.05)
         self.assertFalse(view.done())
         request.transport.is_closing.return_value = True
